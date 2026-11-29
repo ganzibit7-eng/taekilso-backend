@@ -25,6 +25,16 @@ test('campaign increments only an aggregate on the first recorded daily visit',a
  }
 });
 async function call(f,body=visit,headers={origin:'https://taekilso.com','x-forwarded-for':'192.0.2.1'}){const res=response();await f.handler({method:'POST',headers,body},res);return res;}
+test('public report totals count only rendered first pages and deduplicate delivery retries',async()=>{
+ const f=fixture(),send=(field,id)=>call(f,{kind:'activity',field,eventId:id.repeat(32)});
+ await send('preview_wealth','a');
+ await send('read_wealth','b');
+ assert.equal(f.rows.has('stats/reportFirstPages'),false);
+ await Promise.all([send('firstPage_wealth','c'),send('firstPage_wealth','c')]);
+ await send('firstPage_love','d');
+ assert.deepEqual(f.rows.get('stats/reportFirstPages'),{wealth:1,love:1});
+ assert.equal((await send('firstPage_unknown','e')).code,400);
+});
 test('simultaneous repeated visit records one atomic aggregate and no raw network identifier',async()=>{
  const f=fixture();const results=await Promise.all([call(f),call(f)]);assert.equal(results.filter(x=>x.body.recorded).length,1);assert.equal(f.rows.get('stats/counters').visits,1);assert.equal(f.rows.get('dailyVisits/2026-11-11').count,1);assert.equal(f.rows.get('dailyTrafficSources/2026-11-11').google,1);assert(!JSON.stringify([...f.rows]).includes('192.0.2.1'));
 });
