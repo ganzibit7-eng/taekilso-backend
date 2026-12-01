@@ -66,10 +66,26 @@ test('annual GPT generation preserves twelve months, real calculation echoes and
  const report={overview:prose,foundation:prose,opportunities:prose,cautions:prose,closing:prose,
   areas:Array.from({length:4},()=>({title:'내가 정할 범위',reading:prose,action:'제안의 조건을 확인해 보세요.'})),
   months:Array.from({length:12},(_,i)=>({month:i+1,theme:'먼저 정할 기준',reading:prose,action:'실제 역할부터 확인해 보세요.'}))};
- let mismatch=false,calls=0;
- const fetchImpl=async(url,o)=>{calls++;assert.doesNotMatch(o.body,/연간식별정보|1990-01-01|birthMs|profileHash/);const request=JSON.parse(o.body);assert.equal(request.max_output_tokens,12000);const input=JSON.parse(request.input[0].content);const source_checks=structuredClone(input.source_checks_expected);if(mismatch)source_checks.annualGanZhi='unverified';return response(raw({...report,source_checks},'write_newyear_report'));};
- const r=await quality.generate({profile,key:'fallback',model:payload.model,providerEnv:env,fetchImpl});assert.equal(r.report.months.length,12);assert.equal(r.diagnostics.selected_provider,'openai');assert.equal(calls,1);
- mismatch=true;await assert.rejects(quality.generate({profile,key:'fallback',model:payload.model,providerEnv:env,fetchImpl}),e=>e.message==='INVALID_REPORT_EVIDENCE');assert.equal(calls,2);
+ let mismatch=false,duplicateMonth=false,calls=0;
+ const fetchImpl=async(url,o)=>{
+  calls++;
+  assert.doesNotMatch(o.body,/연간식별정보|1990-01-01|birthMs|profileHash/);
+  const request=JSON.parse(o.body),name=request.tool_choice.name,input=JSON.parse(request.input[0].content);
+  const source_checks=structuredClone(input.source_checks_expected);
+  if(name==='write_year_overview'){
+   if(mismatch)source_checks.annualGanZhi='unverified';
+   const {months,...core}=report;
+   return response(raw({...core,source_checks},name));
+  }
+  assert.equal(name,'write_year_months');assert.equal(input.months.length,6);
+  const months=input.months.map(m=>report.months[m.month-1]);
+  if(duplicateMonth&&months[0].month===7)months[0]=report.months[0];
+  return response(raw({months,source_checks},name));
+ };
+ const r=await quality.generate({profile,key:'fallback',model:payload.model,providerEnv:env,fetchImpl});assert.equal(r.report.months.length,12);assert.equal(r.diagnostics.selected_provider,'openai');assert.equal(calls,3);
+ mismatch=true;await assert.rejects(quality.generate({profile,key:'fallback',model:payload.model,providerEnv:env,fetchImpl}),e=>e.message==='INVALID_REPORT_EVIDENCE');assert.equal(calls,6);
+ mismatch=false;duplicateMonth=true;
+ await assert.rejects(quality.generate({profile,key:'fallback',model:payload.model,providerEnv:env,fetchImpl}),e=>e.message==='INCOMPLETE_MONTH_SECTION');
 });
 
 test('primary and fallback payloads omit saved profile, names and previous messages',async()=>{
