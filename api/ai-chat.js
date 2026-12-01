@@ -554,6 +554,10 @@ module.exports = async (req, res) => {
     }
   }
 
+  if (req.body?.action === 'newyear-trial') {
+    return require('../lib/newyear-trial').createTrial({db,authenticate:authenticateRequest})(req,res);
+  }
+
   if (req.body && req.body.action === 'newyear-report') {
     if(req.body.operation==='coupon-open' && !/^Bearer \S+$/.test(String(req.headers?.authorization||'').trim())){
       return res.status(401).json({error:'UNAUTHORIZED',message:'다시 로그인한 뒤 리포트 쿠폰을 사용해 주세요.'});
