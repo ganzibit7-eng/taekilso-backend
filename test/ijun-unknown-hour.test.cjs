@@ -4,6 +4,9 @@ const assert=require('node:assert/strict');
 const {reports}=require('../lib/seohwa-report');
 const {Solar,LunarUtil}=require('lunar-javascript');
 const {calc}=require('../lib/relationship-report-periods');
+const {recoveryChapters}=require('../lib/reunion-chapter-recovery');
+const {recover}=require('../lib/wealth-chapter-recovery');
+const {topics}=require('../lib/topic-report-content');
 
 const service=reports.get('ijun');
 const profile={y:1985,m:2,d:4,calType:'solar',hourValue:'unknown',gender:'male'};
@@ -48,4 +51,27 @@ test('unknown birth hour still rejects invented cycle changes and exact dates',(
     '이 해의 대운은 辛亥로 확인되며, 평소에 관계를 바라보던 시선이 그때부터 바뀔 것으로 읽혀요.',
     '대운 전환 시점은 확인할 수 없어요. 대신 2월 4일에 관계에 새로운 국면이 시작되는 흐름으로 읽혀요.'
   ])assert.throws(()=>check(note),{message:'SEOHWA_PARAGRAPH_FORMAT'});
+});
+
+test('a second rejected draft can restore only the failing chapter from the calculated calendar',()=>{
+  const {chapters,guide}=topics.ijun;
+  for(let i=0;i<72;i++){
+    const input={...profile,y:1970+i%32,m:i%12+1,d:i%28+1};
+    const seed=service.calculate(service.validate({profile:input,choice:1}));
+    const periods=calc(Solar,LunarUtil,seed.context.pillars,
+      [input.y,String(input.m).padStart(2,'0'),String(input.d).padStart(2,'0')].join('-'),input,'ijun');
+    const evidence=[...seed.context.readings,...seed.context.supportingReadings||[]];
+    const plan=chapters.map((title,n)=>({title,aim:guide[n],requiredBasis:evidence[n%evidence.length].id}));
+    const replacements=recoveryChapters(periods,plan,evidence);
+    const validate=value=>service.checked(value,evidence,plan,null,periods);
+    const body=validate({chapters:replacements});
+    const broken={chapters:structuredClone(replacements)};
+    broken.chapters[4].paragraphs[1]='대운은 辛亥라고 단정하며 이때 관계가 바뀐다는 근거로 사용해요.';
+    let issue;
+    try{validate(broken);}catch(error){issue=error;}
+    assert.equal(issue?.chapterIndex,4);
+    const fixed=recover(broken,issue,()=>replacements,validate);
+    assert.deepEqual(fixed.recoveredChapters,[6]);
+    assert.deepEqual(fixed.body,body);
+  }
 });
