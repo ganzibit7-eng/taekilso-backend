@@ -16,15 +16,7 @@ const PRODUCTS={
  ...Object.fromEntries(Object.values(reports).map(config=>[config.product,{amounts:config.acceptedPrices||[config.price],names:[config.name,...(config.payAppNames||[])]}]))
 };
 const value=(b,k)=>String(b?.[k]??'').trim();
-function resumeUrl(raw) {
- try {
-  const url=new URL(raw);
-  if(!['http:','https:'].includes(url.protocol) || !['payapp.kr','www.payapp.kr','lite.payapp.kr'].includes(url.hostname) ||
-     url.username || url.password || url.port || url.pathname==='/')return null;
-  url.protocol='https:';
-  return url.href;
- }catch{return null;}
-}
+const resumeUrl = require('../lib/payapp-resume-url');
 function safeEqual(a,b){const x=Buffer.from(String(a||'')),y=Buffer.from(String(b||''));return !!x.length&&x.length===y.length&&crypto.timingSafeEqual(x,y);}
 function signatureValid(body){
  const key=process.env.PAYAPP_REQUESTKEY;
