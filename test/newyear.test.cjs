@@ -8,7 +8,7 @@ function memory(initial={}){
  function put(key,value,merge){const old=rows.get(key)||{},next=merge?{...old}:{};for(const [k,v]of Object.entries(value))next[k]=v&&typeof v==='object'&&'__increment'in v?(Number(old[k])||0)+v.__increment:v;rows.set(key,next);}
  function ref(key){return {key,async get(){return snap(key)},async set(v,o){put(key,v,o?.merge)},async delete(){rows.delete(key)},collection:name=>db.collection(key+'/'+name)};}
  function snap(key){return {exists:rows.has(key),data:()=>rows.get(key),id:key.split('/').at(-1),ref:ref(key)};}
- const db={collection(col){let filters=[],limit=Infinity;return {doc:id=>ref(col+'/'+id),where(k,op,v){assert.equal(op,'==');filters.push([k,v]);return this},limit(n){limit=n;return this},async get(){return {docs:[...rows.keys()].filter(k=>k.startsWith(col+'/')&&filters.every(([field,v])=>rows.get(k)[field]===v)).slice(0,limit).map(snap)}}}},runTransaction(fn){const run=queue.then(()=>fn({get:r=>r.get(),set(r,v,o){events.push(['set',r.key]);put(r.key,v,o?.merge)},update(r,v){events.push(['update',r.key]);put(r.key,v,true)}}));queue=run.catch(()=>{});return run}};return {db,rows,events};
+ const db={collection(col){let filters=[],limit=Infinity;return {doc:id=>ref(col+'/'+id),where(k,op,v){assert.equal(op,'==');filters.push([k,v]);return this},limit(n){limit=n;return this},async get(){return {docs:[...rows.keys()].filter(k=>k.startsWith(col+'/')&&filters.every(([field,v])=>rows.get(k)[field]===v)).slice(0,limit).map(snap)}}}},runTransaction(fn){const run=queue.then(()=>fn({get:r=>r.get(),create(r,v){assert(!rows.has(r.key));put(r.key,v,false)},set(r,v,o){events.push(['set',r.key]);put(r.key,v,o?.merge)},update(r,v){events.push(['update',r.key]);put(r.key,v,true)}}));queue=run.catch(()=>{});return run}};return {db,rows,events};
 }
 function res(){return {headers:{},setHeader(k,v){this.headers[k]=v},status(code){this.code=code;return this},json(body){this.body=body;return this},end(){return this}}}
 const longReading='현실 조건을 확인하고 선택 기준을 정리하세요. '.repeat(25);
@@ -365,4 +365,32 @@ test('an in-flight request may not send a fallback after the consent revision ch
  f.rows.set('users/member',{aiTransferConsent:{...activeConsent,revision:3}});
  await assert.rejects(guarded('fallback'),{code:'AI_TRANSFER_CONSENT_REQUIRED'});
  assert.equal(calls,1);
+});
+
+test('annual checkout persists a single PayApp link before navigation and reuses it on return',async()=>{
+ const result='https://payapp.kr/fixture';
+ const f=serviceFixture({premium:false},async(url,{body})=>{
+   assert.equal(url,'https://api.payapp.kr/oapi/v2');assert.equal(body.get('price'),'6900');assert.equal(body.get('smsuse'),'n');
+   return new Response(new URLSearchParams({state:'1',payurl:result,mul_no:'1234'}));
+ });
+ f.rows.set('siteSettings/checkout',{enabled:true});
+ const run=async(extra={})=>{const r=res();await f.handler({body:{operation:'prepare-purchase',...extra}},r);assert.equal(r.code,200);return r.body};
+ assert.equal((await run()).state,'available');assert.equal(f.calls(),0);
+ const payload={checkout:true,hostedCheckout:true};
+ await Promise.all([run(payload),run(payload)]);
+ const resumed=await run();assert.equal(resumed.resumeUrl,result);assert.equal((await run(payload)).resumeUrl,result);
+ assert.equal(f.calls(),1);const [[key,order]]=Array.from(f.rows).filter(([k])=>k.startsWith('paymentOrders/TAK-'));
+ assert.equal(order.status,'pending');assert.equal(order.entitlementGranted,undefined);
+ f.rows.set(key,{...order,lastPayState:10});assert.equal((await run(payload)).waiting,'deposit');
+ f.rows.set('siteSettings/checkout',{enabled:false});assert.equal((await run()).state,'paused');
+ assert.equal(f.calls(),1);
+});
+test('an ambiguous annual handoff cannot start another provider request even after the legacy retry window',async()=>{
+ const f=serviceFixture({premium:false},async()=>{throw Error('timeout')});
+ f.rows.set('siteSettings/checkout',{enabled:true});
+ const run=async()=>{const r=res();await f.handler({body:{operation:'prepare-purchase',checkout:true,hostedCheckout:true}},r);return r.body};
+ assert.equal((await run()).state,'pending');
+ const [[key,order]]=Array.from(f.rows).filter(([k])=>k.startsWith('paymentOrders/TAK-'));
+ f.rows.set(key,{...order,createdAtMs:Date.now()-3600000});
+ assert.equal((await run()).state,'pending');assert.equal(f.calls(),1);
 });
