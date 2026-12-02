@@ -606,3 +606,20 @@ test('도겸 이전 화면은 신규 주문을 만들지 않고 기존 주문은
  assert.equal((await f.notify(9,event)).body,'SUCCESS');
  assert.equal((await service.run(f.db,'member',status)).state,'refunded');
 });
+
+test('using a coupon before the JS request notification blocks the old checkout handshake',async()=>{
+ const f=fixture(), coupons=require('../lib/report-coupons');
+ const operator={uid:'operator',email:require('../lib/admin-access').ADMIN_EMAIL,signInProvider:'google.com',email_verified:true};
+ f.rows.set('siteSettings/checkout',{enabled:true});
+ const purchase=await dateReport.run(f.db,'member',{operation:'prepare',comparison:dateComparison,checkout:true});
+ const coupon=await coupons.run(f.db,operator,{action:'issue',product:dateReport.PRODUCT,requestId:require('node:crypto').randomUUID()});
+ const {pass}=await coupons.run(f.db,{uid:'member'},{action:'redeem',code:coupon.code});
+ const opened=await dateReport.run(f.db,'member',{operation:'coupon-open',comparison:dateComparison,passId:pass.couponId});
+ assert.equal(opened.state,'ready');
+ const callback={var1:purchase.orderId,goodname:purchase.name,price:purchase.price};
+ assert.equal((await f.notify(1,callback)).body,'ORDER_NOT_PENDING');
+ assert.equal((await f.notify(8,callback)).body,'SUCCESS');
+ assert.equal((await dateReport.run(f.db,'member',{operation:'open',id:purchase.id})).state,'ready');
+ assert.equal(f.rows.get('paymentOrders/'+purchase.orderId).status,'cancelled');
+ assert.equal(f.rows.has('stats/counters'),false);
+});

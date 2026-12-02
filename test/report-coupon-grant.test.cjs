@@ -143,6 +143,7 @@ test('simultaneous openings, other users, wrong products, expired coupons and ex
   const next=add(relationship.CONFIG.product),input={...pair,second:9};
   const pending=await relationship.run(db,'member',{operation:'prepare',comparison:input,checkout:true,expectedPrice:relationship.CONFIG.price});
   const order=rows.get('paymentOrders/'+pending.orderId),saved=rows.get('users/member/'+relationship.CONFIG.collection+'/'+pending.id);
+  delete order.checkoutChannel; // A legacy order has no proof that its initial notification was mandatory.
   await assert.rejects(open(next,input),{code:'REPORT_PAYMENT_IN_PROGRESS'});
   assert.equal(next.read().state,'available');
   Object.assign(order,{status:'paid',pay_state:4,mul_no:'confirmed',entitlementGranted:true});
@@ -150,4 +151,62 @@ test('simultaneous openings, other users, wrong products, expired coupons and ex
   assert.equal((await open(next,input)).id,pending.id);
   assert.equal(next.read().state,'available');
   assert.equal(saved.paidOrderId,pending.orderId);
+});
+
+test('coupon closes an unissued notification-gated request exactly once, including a simultaneous retry',async()=>{
+  const {db,rows,add}=fixture(),pass=add(relationship.CONFIG.product);
+  const purchase=await relationship.run(db,'member',{operation:'prepare',comparison:pair,checkout:true,expectedPrice:3900});
+  const use=()=>relationship.run(db,'member',{operation:'coupon-open',comparison:pair,passId:pass.id});
+  const results=await Promise.all([use(),use()]);
+  assert(results.every(result=>result.state==='ready'&&result.id===purchase.id));
+  assert.equal(rows.get('paymentOrders/'+purchase.orderId).status,'cancelled');
+  assert.equal(pass.read().state,'used');
+});
+
+test('provider conditional cancellation switches only a matching unapproved order to a valid coupon',async t=>{
+  const priorKeys=[process.env.PAYAPP_CANCEL_LINKKEY,process.env.PAYAPP_CANCEL_REQUESTKEY];
+  process.env.PAYAPP_CANCEL_LINKKEY='fixture-link';process.env.PAYAPP_CANCEL_REQUESTKEY='fixture-signing';
+  t.after(()=>{['PAYAPP_CANCEL_LINKKEY','PAYAPP_CANCEL_REQUESTKEY'].forEach((k,i)=>{
+    if(priorKeys[i]==null)delete process.env[k];else process.env[k]=priorKeys[i];
+  });});
+  for(const scenario of ['switched','wrong-pass','rejected','timed-out','deposit','approved-during-request','provider-pending']){
+    const {db,rows,add}=fixture(),pass=add(scenario==='wrong-pass'?date.PRODUCT:relationship.CONFIG.product);
+    const order=await relationship.run(db,'member',{operation:'prepare',comparison:pair,checkout:true,expectedPrice:3900});
+    const row=rows.get('paymentOrders/'+order.orderId),record=rows.get('users/member/'+relationship.CONFIG.collection+'/'+order.id);
+    Object.assign(row,{lastPayState:scenario==='deposit'?10:1,mul_no:'1045'});
+    if(scenario==='provider-pending'){delete row.mul_no;delete row.lastPayState;row.hostedCheckout='starting';}
+    let calls=0;
+    const mock=t.mock.method(globalThis,'fetch',async(url,opts)=>{
+      calls++;assert.equal(url,'https://api.payapp.kr/oapi/v2');assert.equal(opts.body.get('cmd'),'paycancel');
+      assert.equal(opts.body.get('cancelmode'),'ready');assert.equal(opts.body.get('mul_no'),'1045');
+      const time=opts.body.get('requestdate');
+      assert.match(time,/^\d{14}$/);
+      assert.equal(opts.body.get('hash'),require('node:crypto').createHash('sha256').update('green5797'+time+'fixture-signing').digest('hex'));
+      if(scenario==='timed-out')throw Error('timeout');
+      if(scenario==='approved-during-request'){
+        Object.assign(row,{status:'paid',entitlementGranted:true,lastPayState:4,pay_state:4});
+        Object.assign(record,{ready:true,state:'ready',paidOrderId:order.orderId});
+      }
+      return {ok:true,text:async()=>scenario==='switched'?'state=1':'state=0'};
+    });
+    const use=()=>relationship.run(db,'member',{operation:'coupon-open',comparison:pair,passId:pass.id});
+    if(scenario==='switched'||scenario==='approved-during-request'){
+      assert.equal((await use()).state,'ready');
+      assert.equal((await use()).state,'ready');
+      assert.equal(pass.read().state,scenario==='switched'?'used':'available');
+      assert.equal(rows.get('paymentOrders/'+order.orderId).status,scenario==='switched'?'cancelled':'paid');
+    }else{
+      await assert.rejects(use(),{code:({'wrong-pass':'REPORT_COUPON_UNAVAILABLE',deposit:'REPORT_PAYMENT_AWAITING_DEPOSIT',
+        'provider-pending':'REPORT_PAYMENT_IN_PROGRESS'})[scenario]||'REPORT_PAYMENT_CANCEL_UNCONFIRMED'});
+      assert.equal(pass.read().state,'available');assert.equal(row.status,'pending');
+    }
+    assert.equal(calls,['deposit','wrong-pass','provider-pending'].includes(scenario)?0:1);
+    mock.mock.restore();
+  }
+});
+
+test('without cancel credentials the service never transmits a cancellation or consumes an issued-order coupon',async()=>{
+  let calls=0;
+  assert.equal(await require('../lib/payapp-unpaid-cancel')('1045',{env:{},fetchImpl:()=>{calls++;}}),false);
+  assert.equal(calls,0);
 });
