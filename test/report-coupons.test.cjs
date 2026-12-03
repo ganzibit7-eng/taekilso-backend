@@ -58,6 +58,37 @@ function fixture() {
   return {db,rows,run,issue,redeem,get now(){return now;},advance:ms=>{now+=ms;}};
 }
 
+test('admin grants go directly into the selected wallet and are usable through the report checkout',async()=>{
+  const f=fixture();
+  for(const product of products){
+    const id=randomUUID(), input={action:'grant',recipientUid:member.uid,product,requestId:id};
+    await assert.rejects(f.run(other,input),{status:403});
+    await assert.rejects(f.run(null,input),{status:401});
+    await assert.rejects(f.run(admin,{...input,recipientUid:'missing'}),{code:'MEMBER_NOT_FOUND'});
+    await assert.rejects(f.run(admin,{...input,recipientUid:'users/x'}),{code:'INVALID_RECIPIENT'});
+    await assert.rejects(f.run(admin,{...input,product:'unknown'}),{code:'INVALID_PRODUCT'});
+    const replies=await Promise.all([f.run(admin,input),f.run(admin,input)]);
+    assert.deepEqual(replies.map(r=>r.alreadyGranted),[false,true]);
+    await assert.rejects(f.run(admin,{...input,recipientUid:other.uid}),{code:'GRANT_CONFLICT'});
+    const wallet=await f.run(member,{action:'wallet'});
+    assert.equal(wallet.passes.filter(p=>p.couponId===id).length,1);
+    const grants=require('../lib/report-coupon-grant');
+    const use=(who)=>f.db.runTransaction(async tx=>{
+      const selected=await grants.availablePass(tx,f.db.collection('users').doc(who.uid),id,product,f.now);
+      assert.equal(selected.expiresAt,anniversary(f.now));
+      tx.set(selected.ref,{state:'used',reportId:'sample-report'},{merge:true});
+    });
+    await assert.rejects(use(other),{code:'REPORT_COUPON_UNAVAILABLE'});
+    await use(member);
+    await f.run(admin,input);
+    await assert.rejects(use(member),{code:'REPORT_COUPON_UNAVAILABLE'});
+    assert.equal((await f.run(member,{action:'wallet'})).passes.length,0);
+  }
+  assert.equal((await f.run(other,{action:'wallet'})).passes.length,0);
+  assert.equal((await f.run(admin,{action:'list'})).coupons.filter(c=>c.directGrant).length,7);
+  assert(![...f.rows.keys()].some(key=>key.startsWith('reportCouponKeys/')));
+});
+
 test('7 report products can be issued and listed with only metadata and a four-symbol hint',async()=>{
   const f=fixture();
   const codes=[];
