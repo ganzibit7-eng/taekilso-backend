@@ -78,6 +78,8 @@ test('annual GPT generation preserves twelve months, real calculation echoes and
    return response(raw({...core,source_checks},name));
   }
   assert.equal(name,'write_year_months');assert.equal(input.months.length,6);
+  assert.deepEqual(input.natal_basis.map(b=>b.term),['비견','정관']);
+  assert(input.natal_basis.every(b=>b.position&&!b.position.startsWith('시')&&b.meaning));
   const months=input.months.map(m=>report.months[m.month-1]);
   if(duplicateMonth&&months[0].month===7)months[0]=report.months[0];
   return response(raw({months,source_checks},name));
