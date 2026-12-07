@@ -36,3 +36,23 @@ test('broken annual data preserves available counts without caching a false zero
   returns(t,-1);t.mock.method(console,'warn',()=>{});
   const res=await read();assert.deepEqual(res.body,firstPages);assert.equal(res.headers['Cache-Control'],'no-store');
 });
+test('historical card entries and newly recorded report visits are read separately and added once',async t=>{
+  let queries=0;
+  const db={collection(name){
+    if(name==='stats')return {doc(id){
+      assert.equal(id,'reportPageVisits');
+      return {get:async()=>({get:key=>({love:2,date:4})[key]})};
+    }};
+    assert.equal(name,'dailyFunnel');
+    return {select(...fields){
+      assert.deepEqual(fields,['card_love','card_wealth','card_reunion','card_career','card_newyear']);
+      return {get:async()=>{queries++;return {docs:[{get:key=>({card_love:5,card_newyear:7})[key]}]};}};
+    }};
+  }};
+  t.mock.getter(Object.getPrototypeOf(admin),'firestore',()=>()=>db);
+  const call=async()=>{const res={setHeader(){},json(value){this.body=value;},status(n){this.code=n;return this;}};
+    await handle({method:'GET',query:{metric:'visits'}},res);return res.body;};
+  const [first,second]=await Promise.all([call(),call()]);
+  assert.deepEqual(first,{love:7,wealth:0,reunion:0,career:0,newyear:7,date:4,relationship:0});
+  assert.deepEqual(second,first);assert.equal(queries,1);
+});

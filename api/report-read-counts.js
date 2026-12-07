@@ -1,7 +1,41 @@
 'use strict';
 const admin=require('firebase-admin');
 const {AggregateField}=require('firebase-admin/firestore');
-const {FIRST_PAGE_TOPICS}=require('../lib/visitor-events');
+const {FIRST_PAGE_TOPICS,REPORT_TOPICS}=require('../lib/visitor-events');
+const legacyVisitTopics=[...FIRST_PAGE_TOPICS,'newyear'];
+let history;
+let historyExpiresAt=0;
+
+function verifiedCount(value){
+  if(!Number.isSafeInteger(value)||value<0)throw Error('Invalid count');
+  return value;
+}
+
+function historicalVisits(db){
+  if(history&&Date.now()<historyExpiresAt)return history;
+  historyExpiresAt=Date.now()+300000;
+  const fields=legacyVisitTopics.map(topic=>'card_'+topic);
+  history=db.collection('dailyFunnel').select(...fields).get().then(snapshot=>{
+    const totals={};
+    for(const topic of legacyVisitTopics){
+      totals[topic]=snapshot.docs.reduce((sum,doc)=>sum+verifiedCount(doc.get('card_'+topic)??0),0);
+    }
+    return totals;
+  }).catch(error=>{
+    historyExpiresAt=0;
+    throw error;
+  });
+  return history;
+}
+
+async function reportVisits(db){
+  const [past,current]=await Promise.all([
+    historicalVisits(db),db.collection('stats').doc('reportPageVisits').get()
+  ]);
+  return Object.fromEntries(REPORT_TOPICS.map(topic=>[
+    topic,verifiedCount((past[topic]??0)+verifiedCount(current.get(topic)??0))
+  ]));
+}
 
 async function annualPreviewCount(db){
   // The public sample has always recorded this field after its contents rendered.
@@ -17,6 +51,11 @@ module.exports=async (req,res)=>{
   res.setHeader('Access-Control-Allow-Origin','*');
   try{
     const db=admin.firestore();
+    if(req.query?.metric==='visits'){
+      const counts=await reportVisits(db);
+      res.setHeader('Cache-Control','public, max-age=30');
+      return res.json(counts);
+    }
     const [doc,annual]=await Promise.all([
       db.collection('stats').doc('reportFirstPages').get(),
       annualPreviewCount(db).catch(error=>{

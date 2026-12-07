@@ -38,6 +38,18 @@ test('public report totals count only rendered first pages and deduplicate deliv
 test('simultaneous repeated visit records one atomic aggregate and no raw network identifier',async()=>{
  const f=fixture();const results=await Promise.all([call(f),call(f)]);assert.equal(results.filter(x=>x.body.recorded).length,1);assert.equal(f.rows.get('stats/counters').visits,1);assert.equal(f.rows.get('dailyVisits/2026-11-11').count,1);assert.equal(f.rows.get('dailyTrafficSources/2026-11-11').google,1);assert(!JSON.stringify([...f.rows]).includes('192.0.2.1'));
 });
+test('distinct entries to a report on the same day add visits while transport retries and previews do not',async()=>{
+ const f=fixture(),send=(field,id)=>call(f,{kind:'activity',field,eventId:id.repeat(32)});
+ await Promise.all([send('visitReport_love','a'),send('visitReport_love','a')]);
+ await send('visitReport_love','b');
+ await send('visitReport_newyear','c');
+ await send('firstPage_love','d');
+ await send('card_love','e');
+ assert.deepEqual(f.rows.get('stats/reportPageVisits'),{love:2,newyear:1});
+ assert.equal(f.rows.get('dailyFunnel/2026-11-11').visitReport_love,2);
+ assert.equal(f.rows.get('stats/counters'),undefined);
+ assert.equal((await send('visitReport_unknown','f')).code,400);
+});
 test('visitor cannot submit counts, money, confirmed purchases or AI completion milestones',async()=>{
  for(const body of [{...visit,count:999},{...visit,question:'private'},{session:visit.session,kind:'funnel',field:'purchases'},{session:visit.session,kind:'funnel',field:'firstAiAnswers'}]){const f=fixture(),r=await call(f,body);assert.equal(r.code,400);assert.equal(f.reads(),0);}
 });
