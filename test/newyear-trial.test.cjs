@@ -53,10 +53,14 @@ test('account trial reserves once during concurrent requests and reopens without
   const issued=await first;
   assert.equal(issued.status,'ready');
   assert.equal(qa.calls(),1);
-  assert.equal(qa.records.get('newyearTrialCampaigns/2027').attempts,1);
+  assert.equal(qa.records.get('newyearTrialCampaigns/2027-2026-12').attempts,1);
   assert.deepEqual(await qa.request('a',{...generate,topic:'연애·결혼'}),issued);
   qa.at('2026-12-10T00:00:00+09:00');
   assert.deepEqual(await qa.request('a',{operation:'status'}),issued);
-  assert.equal((await qa.request('b',generate)).status,'closed');
-  assert.equal(qa.calls(),1);
+  qa.records.set('newyearTrialCampaigns/2027-2026-12',{attempts:1000});
+  assert.equal((await qa.request('b',generate)).status,'monthly-limit');
+  qa.at('2027-01-01T00:00:00+09:00');
+  assert.equal((await qa.request('b',generate)).status,'ready');
+  assert.deepEqual(await qa.request('a',{operation:'status'}),issued);
+  assert.equal(qa.calls(),2);
 });
