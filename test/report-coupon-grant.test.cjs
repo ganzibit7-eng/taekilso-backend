@@ -155,7 +155,7 @@ test('simultaneous openings, other users, wrong products, expired coupons and ex
 
 test('coupon closes an unissued notification-gated request exactly once, including a simultaneous retry',async()=>{
   const {db,rows,add}=fixture(),pass=add(relationship.CONFIG.product);
-  const purchase=await relationship.run(db,'member',{operation:'prepare',comparison:pair,checkout:true,expectedPrice:3900});
+  const purchase=await relationship.run(db,'member',{operation:'prepare',comparison:pair,checkout:true,expectedPrice:relationship.CONFIG.price});
   const use=()=>relationship.run(db,'member',{operation:'coupon-open',comparison:pair,passId:pass.id});
   const results=await Promise.all([use(),use()]);
   assert(results.every(result=>result.state==='ready'&&result.id===purchase.id));
@@ -171,7 +171,7 @@ test('provider conditional cancellation switches only a matching unapproved orde
   });});
   for(const scenario of ['switched','wrong-pass','rejected','timed-out','deposit','approved-during-request','provider-pending']){
     const {db,rows,add}=fixture(),pass=add(scenario==='wrong-pass'?date.PRODUCT:relationship.CONFIG.product);
-    const order=await relationship.run(db,'member',{operation:'prepare',comparison:pair,checkout:true,expectedPrice:3900});
+    const order=await relationship.run(db,'member',{operation:'prepare',comparison:pair,checkout:true,expectedPrice:relationship.CONFIG.price});
     const row=rows.get('paymentOrders/'+order.orderId),record=rows.get('users/member/'+relationship.CONFIG.collection+'/'+order.id);
     Object.assign(row,{lastPayState:scenario==='deposit'?10:1,mul_no:'1045'});
     if(scenario==='provider-pending'){delete row.mul_no;delete row.lastPayState;row.hostedCheckout='starting';}
