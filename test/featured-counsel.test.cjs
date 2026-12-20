@@ -22,6 +22,7 @@ test('only the chosen example varies for one chart, and the paid guide inherits 
         assert.equal(item.basis[0].id,plan.clues[0]);
         assert.ok(plan.clues.every(id=>base.context.readings.some(r=>r.id===id)));
         assert.equal(new Set(plan.questions).size,5);
+        assert.doesNotMatch(plan.questions.join(' '),/undefined|NaN/);
         assert.doesNotMatch(JSON.stringify(item),/undefined|NaN/);
         examples.add(item.sections.map(s=>s.text).join(' '));
         plans.add(plan.interest);
@@ -39,7 +40,7 @@ test('same concern uses both first-chapter signals without changing the free con
       return consultationPlan(id,{...base,choice:0});
     });
     assert.equal(new Set(plans.map(p=>p.interest)).size,1);
-    for(const index of [0,3])assert.equal(new Set(plans.map(p=>p.questions[index])).size,3,id);
+    for(const index of [0,1,2,3,4])assert.equal(new Set(plans.map(p=>p.questions[index])).size,3,id);
   }
 });
 test('a narrator title cannot turn into the reader name in paid prose',()=>{
