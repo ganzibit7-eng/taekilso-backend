@@ -108,3 +108,40 @@ test('more than twelve affected fields are repaired as short sentences while val
  const result=await quality.generate({profile,now,key:'test',model:'test',fetchImpl:async(url,options)=>{count++;if(count===1)return fetchReport(r)(url,options);const sections=JSON.parse(JSON.parse(options.body).messages[0].content).sections;assert.equal(sections.length,13);assert(sections.every(s=>s.text.length<50));return {ok:true,json:async()=>({stop_reason:'tool_use',usage:{input_tokens:100,output_tokens:100},content:[{type:'tool_use',name:'repair_newyear_sections',input:{changes:sections.map(s=>({path:s.path,text:' 필요한 조건을 확인하세요.'}))}}]})};}});
  assert.equal(count,2);assert.equal(result.report.overview,r.overview);assert(result.report.months.every(m=>m.reading.includes('정상 문장은 그대로입니다.')));assert.equal(result.diagnostics.validation_retries,1);
 });
+
+test('known natal traits select distinct relationship angles and never promote missing evidence',()=>{
+ const {consultationAngles,monthAngles}=require('../lib/newyear-voice');
+ const angles=(...terms)=>consultationAngles(terms.map(ten_god=>({result:{ten_god}})),{tenGodKorean:'정인'});
+ assert.deepEqual(angles(),{});
+ assert.deepEqual(angles('미상'),{});
+ assert.equal(angles('비견').loveCheck,undefined);
+ const a=angles('비견','정관'),b=angles('정인','정재'),c=angles('편재','비견');
+ for(const key of ['love','loveCheck','annualChoice','speech'])assert.equal(new Set([a[key],b[key],c[key]]).size,3);
+ assert.equal(a.help,b.help); // same annual theme, never a new rank
+ const none={month:1,segments:[]};
+ assert.deepEqual(monthAngles([none]),[none]);
+});
+test('only the supplied term prompts advice about support and speech across twelve profiles',()=>{
+ const {cases}=require('./reading-guidance.test.cjs');
+ const {buildContext}=require('../lib/newyear-context');
+ const {build}=require('../lib/consultation-calculation');
+ const {monthAngles}=require('../lib/newyear-voice');
+ for(const person of cases){
+  const months=buildContext(build({sajuProfile:person,message:'2027 신년 리포트'},now,true)).months;
+  const copy=structuredClone(months),rows=monthAngles(months);
+  assert.deepEqual(months,copy);
+  assert.equal(rows.length,12);
+  for(const row of rows){
+   const last=row.segments.at(-1).comparison;
+   assert.ok(row.optional_scene);
+   if(row.optional_scene.includes('귀인'))assert.equal(last.tenGodKorean,'정인');
+   if(row.optional_scene.includes('구설'))assert.equal(last.tenGodKorean,'상관');
+  }
+ }
+});
+test('annual claims cannot convert a topic into a fabricated rank or guaranteed event',async()=>{
+ for(const text of ['귀인운이 가장 강해요.','구설수가 생깁니다.','천을귀인이 따라요.']){
+  const r=narrative();r.cautions+=text;
+  await assert.rejects(quality.generate({profile,now,key:'test',model:'test',fetchImpl:fetchReport(r)}),e=>e.validationErrors?.includes('UNSUPPORTED_EVENT_PREDICTION'));
+ }
+});

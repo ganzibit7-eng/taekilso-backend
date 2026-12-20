@@ -793,7 +793,7 @@ module.exports = async (req, res) => {
     } else {
     const bundle = require('../lib/consultation-calculation').build(req.body,new Date(),newyearAllowed);
     const scope = newyearAllowed ? '제공된 연간 계산 범위에서만 답변하세요.' : '질문에 신년·연간 풀이가 있으면 전용 신년운세를 안내하세요.';
-    const systemPrompt = consultationPersonas.instructions(consultantId) + '\n' + SYSTEM_PROMPT_BASE + '\n' + scope + '\n[서버 계산 자료]\n' + JSON.stringify(aiPrivacy.providerCalculation(bundle));
+    const systemPrompt = consultationPersonas.instructions(consultantId) + '\n' + SYSTEM_PROMPT_BASE + '\n' + require('../lib/reading-guidance').guidance('chat',require('../lib/consultation-prompt').topic(message),message) + '\n' + scope + '\n[서버 계산 자료]\n' + JSON.stringify(aiPrivacy.providerCalculation(bundle));
     const messages = [{role:'user',content:aiPrivacy.providerQuestion(req.body)}];
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), ANTHROPIC_TIMEOUT_MS);

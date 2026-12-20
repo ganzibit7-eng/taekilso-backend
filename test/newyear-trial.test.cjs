@@ -64,3 +64,57 @@ test('account trial reserves once during concurrent requests and reopens without
   assert.deepEqual(await qa.request('a',{operation:'status'}),issued);
   assert.equal(qa.calls(),2);
 });
+
+test('annual advice follows the selected month and the same verified basis in the trial',()=>{
+  const {calculate}=require('../lib/newyear-calculation');
+  const {buildDecisionGuide,adviceFor}=require('../lib/newyear-decision-guide');
+  const variations=new Map();
+  for(let i=0;i<10;i++){
+    const person={...profile,y:1990+i,m:1+i,d:1+2*i};
+    // Production displays only pillars shared by every possible birth time.
+    const {pillars}=selectMonth(person,'수입·자산',start);
+    const guide=buildDecisionGuide({...calculate(person),pillars});
+    if(person.y===1992){
+      assert.equal(pillars.month,undefined);
+      const income=guide.areas.find(a=>a.title==='수입·자산');
+      assert.ok(income.action.startsWith(income.windows[0].month+'월 · '));
+    }
+    assert.equal(guide.areas.length,5);
+    for(const {title,action,windows} of guide.areas){
+      assert.equal(windows.length,3);
+      assert.ok(action.includes(windows[0].month+'월')&&action.includes(windows[1].month+'월'));
+      assert.doesNotMatch(action,/undefined|NaN/);
+      if(!variations.has(title))variations.set(title,new Set());
+      variations.get(title).add(action.replace(/\d+월/g,'월'));
+      for(const w of windows){
+        assert.ok(adviceFor(title,w.basis));
+        assert.ok(adviceFor(title,w.basis).length>30);
+        assert.doesNotMatch(action,/undefined|NaN|무조건|틀림없이/);
+      }
+      if(title==='부동산·이사')continue;
+      const seed=selectMonth(person,title,start);
+      assert.equal(seed.month,windows[0].month);
+      assert.equal(seed.evidence,windows[0].basis);
+      const natal=seed.pillars.month&&require('../lib/newyear-context').stemComparison(seed.pillars.day[0],seed.pillars.month[0]).tenGodKorean;
+      assert.ok(action.includes(adviceFor(title,seed.evidence,natal)));
+    }
+  }
+  for(const [title,choices] of variations)assert.ok(choices.size>=3,title);
+  assert.equal(adviceFor('수입·자산','없는 근거'),null);
+  assert.equal(adviceFor('__proto__','toString'),null);
+});
+
+test('previous purchases keep the archived decision guide even without generation metrics',()=>{
+  const {savedDecisionGuide,buildDecisionGuide}=require('../lib/newyear-decision-guide');
+  const calculation=require('../lib/newyear-calculation').calculate(profile);
+  const snapshot=structuredClone(calculation);
+  const legacy=buildDecisionGuide(calculation,{personal:false});
+  const current=buildDecisionGuide(calculation);
+  assert.notDeepEqual(current,legacy);
+  assert.deepEqual(savedDecisionGuide({calculation}),legacy);
+  for(const rev of [16,18,20,21]){
+    const record={calculation,generationMetrics:{promptVersion:'1.24.0-annual.'+rev}};
+    assert.deepEqual(savedDecisionGuide(record),rev<20?legacy:current);
+  }
+  assert.deepEqual(calculation,snapshot);
+});
