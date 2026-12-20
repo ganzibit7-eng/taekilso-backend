@@ -35,6 +35,7 @@ test('calendar boundary birth with unknown hour accepts truthful limits on long-
   assert.deepEqual(seed.context.pillars,{day:'甲戌'});
   assert(periods.years.every(year=>!year.cycles.length));
   const notes=[
+    '대운 전환 시점은 확인할 수 없어 원국과 세운만 비교해요. 가까운 관계에서 무엇을 지킬지부터 살펴봐요.',
     '세 범위 모두 확인된 대운 배열이 없어 대운의 전환 시점을 덧붙이지 않고, 원국과 세운에서 확인되는 차이만 읽어요.',
     '대운 배열은 비어 있어 대운 전환 시점이나 세운과의 중첩은 확인할 수 없고, 세운과 원국의 관계만으로 범위를 나눠요.',
     '출생시간을 알 수 없어 대운 전환 시점은 확인할 수 없어요. 관계의 변화는 원국과 해당 연도의 세운으로 살펴봐요.',
@@ -46,6 +47,7 @@ test('calendar boundary birth with unknown hour accepts truthful limits on long-
 
 test('unknown birth hour still rejects invented cycle changes and exact dates',()=>{
   for(const note of [
+    '대운 전환 시점은 확인할 수 없어 원국만 살펴봐요. 하지만 2028년에 대운이 바뀌어요.',
     '출생시간이 없어도 2028년에는 대운이 바뀌어요. 그 해 새로운 관계가 자리를 잡을 가능성에 무게를 둬요.',
     '대운 전환 시점은 확인할 수 없지만 2028년에는 대운이 바뀌어요. 그때가 관계의 전환기로 읽혀요.',
     '이 해의 대운은 辛亥로 확인되며, 평소에 관계를 바라보던 시선이 그때부터 바뀔 것으로 읽혀요.',

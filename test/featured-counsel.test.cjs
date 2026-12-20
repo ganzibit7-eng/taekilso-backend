@@ -32,6 +32,16 @@ test('only the chosen example varies for one chart, and the paid guide inherits 
     assert.ok(leads.size>=7);
   }
 });
+test('same concern uses both first-chapter signals without changing the free conclusion',()=>{
+  for(const [id,service] of reports){
+    const plans=[cases[0],{...cases[8],gender:'male'},cases[2]].map(profile=>{
+      const base=service.calculate({profile,choice:0});
+      return consultationPlan(id,{...base,choice:0});
+    });
+    assert.equal(new Set(plans.map(p=>p.interest)).size,1);
+    for(const index of [0,3])assert.equal(new Set(plans.map(p=>p.questions[index])).size,3,id);
+  }
+});
 test('contact boundaries and ungrounded predictions are protected',()=>{
  for(const s of ['거절해도 한 번 더 연락하세요.','답이 없더라도 계속 보내세요.','상대는 아직 나를 그리워해요.','귀인운이 가장 강해요.','무조건 승진합니다.'])assert.ok(unsupportedAdvice(s,'ijun'),s);
  for(const s of ['답이 없다면 다시 보내지 마세요.','그날 바로 연락할 필요는 없어요.','면접에서는 맡을 일을 물어봐요.'])assert.ok(!unsupportedAdvice(s,'ijun'),s);
