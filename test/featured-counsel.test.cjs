@@ -2,7 +2,7 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const {reports}=require('../lib/seohwa-report');
 const {all}=require('../lib/featured-report-core');
-const {consultationPlan,unsupportedAdvice}=require('../lib/featured-counsel');
+const {consultationPlan,unsupportedAdvice,readerVoice,instructions}=require('../lib/featured-counsel');
 const {cases}=require('./reading-guidance.test.cjs');
 const pair=require('../lib/relationship-report');
 const dates=require('../lib/date-report');
@@ -41,6 +41,15 @@ test('same concern uses both first-chapter signals without changing the free con
     assert.equal(new Set(plans.map(p=>p.interest)).size,1);
     for(const index of [0,3])assert.equal(new Set(plans.map(p=>p.questions[index])).size,3,id);
   }
+});
+test('a narrator title cannot turn into the reader name in paid prose',()=>{
+  for(const name of ['서화','도겸','이준','무진']){
+    assert.equal(readerVoice(name+'님이 정한 범위'), '고객님이 정한 범위');
+    assert.equal(readerVoice('무토 일간인 '+name+' 님은 제안을 엮어요.'),'무토 일간인 고객님은 제안을 엮어요.');
+  }
+  const facts='무진 대운과 무진년, 도겸의 재물운 리포트, 서화의 풀이';
+  assert.equal(readerVoice(facts),facts);
+  assert.match(instructions,/독자 이름은 주어지지/);
 });
 test('contact boundaries and ungrounded predictions are protected',()=>{
  for(const s of ['거절해도 한 번 더 연락하세요.','답이 없더라도 계속 보내세요.','상대는 아직 나를 그리워해요.','귀인운이 가장 강해요.','무조건 승진합니다.'])assert.ok(unsupportedAdvice(s,'ijun'),s);
