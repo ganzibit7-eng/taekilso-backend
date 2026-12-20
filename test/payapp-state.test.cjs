@@ -623,3 +623,64 @@ test('using a coupon before the JS request notification blocks the old checkout 
  assert.equal(f.rows.get('paymentOrders/'+purchase.orderId).status,'cancelled');
  assert.equal(f.rows.has('stats/counters'),false);
 });
+const benefit=require('../lib/next-report-discount');
+const wallet=require('../lib/report-coupons');
+const annualOrder=require('../lib/newyear-purchase');
+const nextBuy={...seohwaCheckout,nextReport:true,discountConfirmed:1000};
+function returning(){
+ const f=fixture();
+ f.rows.set('siteSettings/checkout',{enabled:true});
+ f.rows.set('paymentOrders/TAK-OLD',{uid:'member',product:dateReport.CONFIG.product,status:'paid',amount:3900,
+   pay_state:4,mul_no:'1234',entitlementGranted:true});
+ return f;
+}
+test('historical paid reports qualify, no review needed, no pass, chat, refund or foreign order',async()=>{
+ const f=returning();
+ const read=()=>wallet.run(f.db,{uid:'member'},{action:'wallet',nextReport:true}).then(x=>x.nextReport);
+ assert.equal((await read()).amount,1000);
+ const prior=f.rows.get('paymentOrders/TAK-OLD');
+ for(const change of [{uid:'other'},{amount:0},{status:'pending'},{status:'refunded'},{entitlementGranted:false},{entitlementReviewRequired:true},{product:'ai_question_pack_5'}]){
+  f.rows.set('paymentOrders/TAK-OLD',{...prior,...change});
+  assert.equal((await read()).state,'none');
+ }
+});
+test('only one discounted report, including concurrent orders, verified amount, duplicate approval and refund',async()=>{
+ const f=returning();
+ await seohwaTransfer.manage(f.db,'member',{operation:'grant',noticeVersion:seohwaTransfer.NOTICE_VERSION,expectedRevision:0});
+ const buy=payload=>seohwa.run(f.db,'member',payload);
+ assert.deepEqual(await buy({...nextBuy,discountConfirmed:undefined}),{state:'next-discount',price:4900,amount:1000});
+ const attempts=await Promise.allSettled([buy(nextBuy),buy({...nextBuy,comparison:{...seohwaComparison,choice:0}})]);
+ const [success]=attempts.filter(x=>x.status==='fulfilled');
+ assert.equal(attempts.filter(x=>x.reason?.code==='REPORT_DISCOUNT_CHANGED').length,1);
+ const {orderId,price,name}=success.value;
+ assert.equal(price,4900);
+ const event={var1:orderId,price,goodname:name,mul_no:'67890'};
+ assert.equal((await f.notify(4,{...event,price:5900})).body,'INVALID_PRICE');
+ for(let i=0;i<2;i++)assert.equal((await f.notify(4,event)).body,'SUCCESS');
+ assert.equal(f.rows.get('stats/counters').revenue,4900);
+ assert.equal((await benefit.status(f.db,'member')).state,'used');
+ assert.equal((await buy({operation:'checkout-status',orderId})).state,'paid');
+ await assert.rejects(benefit.release(f.db,'member',{orderId},Date.now()));
+ assert.equal((await f.notify(9,event)).body,'SUCCESS');
+ assert.equal((await benefit.status(f.db,'member')).state,'available');
+});
+test('unpaid JS checkout can be released only by holder, deposit held; new year hosted payment retains correct amount',async()=>{
+ const f=returning(),run=require('../lib/account-report').run;
+ const prepare=()=>run(annualOrder.CONFIG,f.db,'member',nextBuy);
+ const first=await prepare();
+ assert.equal(first.price,5900);
+ await assert.rejects(benefit.release(f.db,'other',first,Date.now()));
+ const saved=f.rows.get('paymentOrders/'+first.orderId);
+ saved.lastPayState=10;
+ await assert.rejects(benefit.release(f.db,'member',first,Date.now()));
+ saved.lastPayState=0;
+ await benefit.release(f.db,'member',first,Date.now());
+ assert.equal((await benefit.status(f.db,'member')).state,'available');
+ const second=await run(annualOrder.CONFIG,f.db,'member',{...nextBuy,hostedCheckout:true});
+ let sent;
+ await require('../lib/annual-hosted-checkout')(f.db,'member',second,async(url,{body})=>{sent=body.get('price');return {ok:false}});
+ assert.equal(sent,'5900');
+ const event={var1:second.orderId,price:5900,goodname:second.name,mul_no:'54321'};
+ assert.equal((await f.notify(4,event)).body,'SUCCESS');
+ assert.equal(await annualOrder.entitled(f.db,'member'),true);
+});

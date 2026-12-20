@@ -49,7 +49,7 @@ module.exports=async(req,res)=>{
    const snap=await tx.get(orderRef),event=await tx.get(eventRef);
    if(!snap.exists)throw new Error('UNKNOWN_ORDER');
    const order=snap.data(),product=PRODUCTS[order.product];
-   if(!product||!order.uid||!product.amounts.includes(order.amount))throw new Error('INVALID_ORDER_DATA');
+   if(!product||!order.uid||!(reports[order.product]?require('../lib/next-report-discount').accepts(reports[order.product],order):product.amounts.includes(order.amount)))throw new Error('INVALID_ORDER_DATA');
    const amount=order.amount;
    if(!product.names.includes(value(body,'goodname')))throw new Error('INVALID_PRODUCT_NAME');
    if(partial?(!originalNo||Number(value(body,'orig_price'))!==amount||!Number.isInteger(price)||price<=0||price>amount):(price!==amount))throw new Error('INVALID_PRICE');
