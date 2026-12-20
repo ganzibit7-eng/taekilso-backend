@@ -684,3 +684,246 @@ test('unpaid JS checkout can be released only by holder, deposit held; new year 
  assert.equal((await f.notify(4,event)).body,'SUCCESS');
  assert.equal(await annualOrder.entitled(f.db,'member'),true);
 });
+async function reservedAnnual(hostedCheckout=false){
+ const f=returning(),now=Date.now();
+ const prepare=(when=now)=>require('../lib/account-report').run(annualOrder.CONFIG,f.db,'member',{...nextBuy,hostedCheckout},when);
+ const order=await prepare();
+ const path='users/member/'+annualOrder.CONFIG.collection+'/'+order.id;
+ const provider={var1:order.orderId,price:order.price,goodname:order.name,mul_no:'54321'};
+ return {...f,now,prepare,order,provider,payment:()=>f.rows.get('paymentOrders/'+order.orderId),
+  report:()=>f.rows.get(path),status:()=>benefit.status(f.db,'member'),release:()=>benefit.release(f.db,'member',order,now)};
+}
+test('discount release clears the pending report, is repeatable, and leaves a newer hold untouched',async()=>{
+ const f=await reservedAnnual();
+ assert.equal((await f.status()).releaseReason,'unissued');
+ assert.equal((await f.status()).releasable,true);
+ for(let i=0;i<2;i++)assert.equal((await f.release()).ok,true);
+ assert.equal(f.payment().status,'cancelled');
+ assert.equal(f.report().state,'cancelled');
+ assert.equal(f.report().orderId,null);
+ assert.notEqual((await f.notify(1,f.provider)).body,'SUCCESS');
+ const reopened=await f.prepare();
+ assert.equal(reopened.state,'checkout');
+ await assert.rejects(f.release(),{code:'REPORT_DISCOUNT_CHANGED'});
+ assert.equal((await f.status()).orderId,reopened.orderId);
+ assert.equal(f.report().orderId,reopened.orderId);
+});
+test('an unissued discount moves after 30 minutes only on confirmation, preserving the new order',async()=>{
+ for(const sameReport of [false,true]){
+  const f=await reservedAnnual();
+  const payload={...prepareDate,nextReport:true,discountConfirmed:1000};
+  const retry=f.now+30*60000;
+  await assert.rejects(dateReport.run(f.db,'member',payload,retry-60000),{code:'REPORT_DISCOUNT_CHANGED'});
+  assert.equal((await dateReport.run(f.db,'member',{...payload,discountConfirmed:undefined},retry)).state,'next-discount');
+  assert.equal(f.payment().status,'pending');
+  assert.equal((await f.status()).orderId,f.order.orderId);
+  const second=sameReport?await f.prepare(retry):await dateReport.run(f.db,'member',payload,retry);
+  assert.equal(second.state,'checkout');
+  assert.equal(second.discount,1000);
+  assert.equal(f.payment().status,'cancelled');
+  assert.equal((await f.status()).orderId,second.orderId);
+  assert.equal(f.report().orderId,sameReport?second.orderId:null);
+  assert.equal(f.report().state,sameReport?'pending':'cancelled');
+  await benefit.release(f.db,'member',second,retry);
+  assert.equal((await f.status()).state,'available');
+  await f.notify(4,f.provider);
+  assert.equal((await f.status()).state,'review');
+ }
+});
+test('no automatic discount transfer for issued, uncertain, reviewed or switched orders',async()=>{
+ const f=await reservedAnnual(),prior={...f.payment()};
+ for(const change of [{mul_no:'54321',lastPayState:1},{lastPayState:10},{lastMulNo:'54321'},{pay_state:4},
+  {hostedCheckout:'starting'},{entitlementReviewRequired:true},{couponSwitchId:'used'}]){
+  f.rows.set('paymentOrders/'+f.order.orderId,{...prior,...change});
+  await assert.rejects(dateReport.run(f.db,'member',{...prepareDate,nextReport:true,discountConfirmed:1000},f.now+3600000),
+   {code:'REPORT_DISCOUNT_CHANGED'});
+  assert.equal(f.payment().status,'pending');
+  assert.equal((await f.status()).orderId,f.order.orderId);
+ }
+});
+test('discount release requires conditional cancellation, even for deposit, and reconciles racing callbacks',async t=>{
+ const keys=['PAYAPP_CANCEL_LINKKEY','PAYAPP_CANCEL_REQUESTKEY'];
+ for(const key of keys){
+  const previous=process.env[key];
+  t.after(()=>{if(previous===undefined)delete process.env[key];else process.env[key]=previous;});
+ }
+ let respond;
+ const cancel=t.mock.method(globalThis,'fetch',async(url,{body})=>{
+  assert.equal(body.get('cancelmode'),'ready');
+  assert.equal(body.get('mul_no'),'54321');
+  return respond();
+ });
+ for(const state of [1,10]){
+  const f=await reservedAnnual(true);
+  assert.equal((await f.notify(state,f.provider)).body,'SUCCESS');
+  for(const key of keys)delete process.env[key];
+  const unavailable=await f.status();
+  assert.equal(unavailable.product,annualOrder.CONFIG.product);
+  assert.equal(unavailable.releaseReason,'provider-unavailable');
+  assert.equal(unavailable.releasable,false);
+  const calls=cancel.mock.callCount();
+  await assert.rejects(f.release());
+  assert.equal(cancel.mock.callCount(),calls);
+  for(const key of keys)process.env[key]='fixture';
+  assert.equal((await f.status()).releasable,true);
+  respond=async()=>({ok:true,text:async()=>'state=0'});
+  await assert.rejects(f.release());
+  assert.equal(f.payment().status,'pending');
+  assert.equal(f.report().state,'pending');
+  respond=async()=>{
+   if(state===1)await f.notify(8,f.provider);
+   return {ok:true,text:async()=>'state=1'};
+  };
+  assert.equal((await f.release()).ok,true);
+  assert.equal(cancel.mock.callCount(),calls+2);
+  assert.equal(f.report().orderId,null);
+  assert.equal(f.payment().status,'cancelled');
+  assert.equal((await f.status()).state,'available');
+ }
+ const approved=await reservedAnnual();
+ await approved.notify(1,approved.provider);
+ respond=async()=>{
+  await approved.notify(4,approved.provider);
+  return {ok:true,text:async()=>'state=0'};
+ };
+ await assert.rejects(approved.release());
+ assert.equal(approved.payment().status,'paid');
+ assert.equal(approved.report().ready,true);
+ assert.equal((await approved.status()).state,'used');
+ const switched=await reservedAnnual();
+ await switched.notify(1,switched.provider);
+ switched.payment().couponSwitchId='used';
+ assert.equal((await switched.status()).releasable,false);
+ await assert.rejects(switched.release());
+ assert.equal((await switched.status()).state,'reserved');
+});
+async function switchFixture(config=annualOrder.CONFIG, comparison=annualOrder.comparison,options={}){
+ const f=returning(),run=payload=>require('../lib/account-report').run(config,f.db,'member',{comparison,...payload});
+ await seohwaTransfer.manage(f.db,'member',{operation:'grant',noticeVersion:seohwaTransfer.NOTICE_VERSION,expectedRevision:0});
+ const buy=await run({operation:'prepare',checkout:true,expectedPrice:config.price,...options});
+ assert.equal(buy.state,'checkout');
+ const path='users/member/'+config.collection+'/'+buy.id;
+ const passId=require('node:crypto').randomUUID(),key='users/member/reportCouponPasses/'+passId;
+ f.rows.set(key,{product:config.product,state:'available',reportExpiresAt:new Date(Date.now()+86400000)});
+ return {...f,buy,path,key,passId,run,pass:()=>f.rows.get(key),order:()=>f.rows.get('paymentOrders/'+buy.orderId),report:()=>f.rows.get(path),
+   event:{var1:buy.orderId,goodname:buy.name,price:buy.price,mul_no:'12345',payurl:'https://payapp.kr/test'},
+   use:(extra={})=>run({operation:'coupon-open',passId,switchToPass:true,...extra})};
+}
+function simulateCancellation(t,respond){
+ for(const name of ['PAYAPP_CANCEL_LINKKEY','PAYAPP_CANCEL_REQUESTKEY']){
+   const value=process.env[name];
+   t.after(()=>{if(value===undefined)delete process.env[name];else process.env[name]=value;});
+   if(respond)process.env[name]='fixture';else delete process.env[name];
+ }
+ return t.mock.method(globalThis,'fetch',async(_,init)=>{
+   assert.equal(init.body.get('cancelmode'),'ready');
+   assert.equal(init.body.get('mul_no'),'12345');
+   return respond();
+ });
+}
+test('a valid coupon opens each report immediately on an outstanding request or deposit, even without cancel keys',async t=>{
+ const net=simulateCancellation(t);
+ for(const [config,comparison] of [[annualOrder.CONFIG,annualOrder.comparison],[dateReport.CONFIG,dateComparison],
+   [require('../lib/relationship-report').CONFIG,{first:0,second:4}],...[...seohwa.reports.values()].map(x=>[x.CONFIG,seohwaComparison])]){
+  for(const state of [1,10]){
+   const f=await switchFixture(config,comparison);
+   assert.equal((await f.notify(state,f.event)).body,'SUCCESS');
+   await assert.rejects(f.use({switchToPass:false}));
+   assert.equal(f.pass().state,'available');
+   const calls=await Promise.all([f.use(),f.use()]);
+   assert.ok(calls.every(x=>x.state==='ready'&&x.id===f.buy.id));
+   assert.equal(f.order().couponSwitchId,f.passId);
+   assert.equal(f.order().resumeUrl,null);
+   assert.equal(f.pass().state,'used');
+   assert.equal(f.report().replacesOrderId,f.buy.orderId);
+   assert.equal((await f.run({operation:'prepare',checkout:true,allowResume:true})).state,'ready');
+   assert.notEqual((await f.notify(1,f.event)).body,'SUCCESS');
+   assert.equal((await f.notify(state===1?8:32,f.event)).body,'SUCCESS');
+   assert.equal((await f.run({operation:'open',id:f.buy.id})).state,'ready');
+   assert.equal(f.pass().state,'used');
+   assert.equal(f.rows.has('stats/counters'),false);
+  }
+ }
+ assert.equal(net.mock.callCount(),0);
+});
+test('a verified late payment restores the exact pass once and preserves the report and chat history',async t=>{
+ simulateCancellation(t,async()=>({ok:true,text:async()=>'state=0'}));
+ for(const [config,comparison] of [[annualOrder.CONFIG,annualOrder.comparison],[dateReport.CONFIG,dateComparison],
+  [require('../lib/relationship-report').CONFIG,{first:0,second:4}],[seohwa.reports.get('dogyeom').CONFIG,seohwaComparison]]){
+  const f=await switchFixture(config,comparison);
+  await f.notify(10,f.event);
+  await f.use();
+  const original=f.pass().reportExpiresAt;
+  const annualKey='newyearReports/'+require('../lib/newyear-report').reportId('member');
+  const initialGrant=await annualOrder.grant(f.db,'member');
+  if(initialGrant)f.rows.set(annualKey,{ownerUid:'member',standalonePurchase:true,couponGrantId:f.passId,reportExpiresAt:original,status:'ready',report:{title:'preserved'}});
+  f.report().questionsUsed=2;
+  const before=JSON.stringify(f.report().report);
+  for(const patch of [{price:1},{linkval:'invalid'},{mul_no:'55556'}]){
+   assert.notEqual((await f.notify(4,{...f.event,...patch})).body,'SUCCESS');
+   assert.equal(f.pass().state,'used');
+  }
+  assert.equal((await f.notify(4,f.event)).body,'SUCCESS');
+  assert.equal(f.order().entitlementGranted,true);
+  assert.equal(f.report().paidOrderId,f.buy.orderId);
+  assert.equal(f.report().questionsUsed,2);
+  assert.equal(JSON.stringify(f.report().report),before);
+  assert.equal(f.pass().state,'available');
+  assert.equal(f.pass().reportId,null);
+  assert.equal(+f.pass().reportExpiresAt,+original);
+  if(initialGrant){
+   const updated=await annualOrder.grant(f.db,'member');
+   assert(annualOrder.sameGrant(updated,initialGrant));
+   assert.equal(f.rows.get(annualKey).purchaseOrderId,f.buy.orderId);
+   assert.equal(+f.rows.get(annualKey).reportExpiresAt,updated.expiresAtMs);
+   assert.equal(f.rows.get(annualKey).report.title,'preserved');
+  }
+  f.pass().state='used';f.pass().reportId='another';
+  await f.notify(4,f.event);
+  assert.equal(f.pass().reportId,'another');
+  assert.equal(f.rows.get('stats/counters').purchases,1);
+  assert.equal(f.rows.get('stats/counters').revenue,f.buy.price);
+ }
+});
+test('payment approved during an unpaid cancellation wins, invalid passes cannot affect payment',async t=>{
+ const f=await switchFixture();
+ const net=simulateCancellation(t,async()=>{
+  await f.notify(4,f.event);
+  return {ok:true,text:async()=>'state=0'};
+ });
+ await f.notify(1,f.event);
+ for(const patch of [{state:'used'},{product:'other'},{reportExpiresAt:new Date(1)}]){
+  const valid=f.pass();
+  f.rows.set(f.key,{...valid,...patch});
+  await assert.rejects(f.use(),{code:'REPORT_COUPON_UNAVAILABLE'});
+  f.rows.set(f.key,valid);
+ }
+ assert.equal(net.mock.callCount(),0);
+ assert.equal((await f.use()).state,'ready');
+ assert.equal(net.mock.callCount(),1);
+ assert.equal(f.pass().state,'available');
+ assert.equal(f.order().status,'paid');
+ assert.equal(f.report().paidOrderId,f.buy.orderId);
+});
+test('a late hosted checkout response cannot restore a link or discount after a switch',async t=>{
+ simulateCancellation(t);
+ const f=await switchFixture(annualOrder.CONFIG,annualOrder.comparison,{hostedCheckout:true,nextReport:true,discountConfirmed:1000});
+ await f.use();
+ const result=await require('../lib/annual-hosted-checkout')(f.db,'member',f.buy,async()=>({ok:true,text:async()=>'state=1&mul_no=12345&payurl=https://payapp.kr/test'}));
+ assert.equal(result.state,'owned');
+ assert.equal(f.order().mul_no,'12345');
+ assert.equal(f.order().resumeUrl,null);
+ assert.equal((await benefit.status(f.db,'member')).state,'reserved');
+ const other=extra=>dateReport.run(f.db,'member',{...prepareDate,nextReport:true,allowHeldPrice:true,...extra});
+ const quote=await other();
+ assert.deepEqual(quote,{state:'discount-held',heldOrderId:f.buy.orderId,price:3900});
+ const consent={heldOrderId:quote.heldOrderId,confirmedPrice:quote.price};
+ await assert.rejects(other({...consent,confirmedPrice:2900}),{code:'REPORT_DISCOUNT_CHANGED'});
+ await assert.rejects(other({...consent,heldOrderId:'other'}),{code:'REPORT_DISCOUNT_CHANGED'});
+ const bought=await other(consent);
+ assert.equal(bought.state,'checkout');
+ assert.equal(bought.price,3900);
+ assert.equal((await benefit.status(f.db,'member')).orderId,f.buy.orderId);
+ assert.equal((await f.notify(8,f.event)).body,'SUCCESS');
+ assert.equal((await benefit.status(f.db,'member')).state,'available');
+});

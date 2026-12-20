@@ -53,7 +53,10 @@ module.exports=async(req,res)=>{
    const amount=order.amount;
    if(!product.names.includes(value(body,'goodname')))throw new Error('INVALID_PRODUCT_NAME');
    if(partial?(!originalNo||Number(value(body,'orig_price'))!==amount||!Number.isInteger(price)||price<=0||price>amount):(price!==amount))throw new Error('INVALID_PRICE');
-   if(order.mul_no&&String(order.mul_no)!==originalNo)throw new Error('TRANSACTION_MISMATCH');
+   if((order.mul_no&&String(order.mul_no)!==originalNo)||(!order.mul_no&&order.lastMulNo&&String(order.lastMulNo)!==originalNo))throw new Error('TRANSACTION_MISMATCH');
+   // Even duplicate request notifications must not reactivate a link after a
+   // switch. Keep accepting a genuine late approval on the original order.
+   if(state===1 && reports[order.product] && (order.couponSwitchId||order.hostedCheckout==='declined'||order.status!=='pending'))throw new Error('ORDER_NOT_PENDING');
    if(event.exists)return;
    const now=Date.now(),userRef=db.collection('users').doc(order.uid),userSnap=await tx.get(userRef),user=userSnap.exists?userSnap.data():{};
    const reportOrder=reports[order.product];
@@ -63,7 +66,10 @@ module.exports=async(req,res)=>{
    const report=reportRef?(await tx.get(reportRef)).data():null;
    if(reportOrder && state===1 && report?.orderId!==orderId) throw new Error('ORDER_NOT_PENDING');
    const terminal=entitlement.isRefunded(order);
-   if(state===4&&!terminal&&order.status!=='paid'){
+   if(state===4&&terminal&&reportOrder&&order.cancelReason&&!order.paidAtMs&&!order.entitlementRevokedAtMs){
+    // Never silently grant or refund a contradictory, already closed request.
+    tx.update(orderRef,{entitlementReviewRequired:true,lateApprovalAtMs:now,lastMulNo:mulNo});
+   }else if(state===4&&!terminal&&order.status!=='paid'){
     if(order.status!=='pending')throw new Error('ORDER_NOT_PENDING');
     // Do not recreate an account removed while its payment was in flight.
     let accountExists=true;
@@ -75,7 +81,27 @@ module.exports=async(req,res)=>{
     const expiresAtMs=reportOrder && order.reportRetentionVersion===1 ? retention.anniversary(approvedAt) : null;
     if(reportOrder){
      granted=accountExists&&userSnap.exists&&!!report&&!report.ready&&report.orderId===orderId;
-     if(granted)tx.update(reportRef,{ready:true,readyAtMs:now,state:'ready',paidOrderId:orderId,
+     let conversion={};
+     if(accountExists&&userSnap.exists&&order.couponSwitchId&&report?.ready&&
+        report.replacesOrderId===orderId&&report.couponGrantId===order.couponSwitchId){
+       const passRef=userRef.collection('reportCouponPasses').doc(order.couponSwitchId);
+       const pass=(await tx.get(passRef)).data();
+       if(pass?.state==='used'&&pass.reportId===reportId&&pass.product===order.product){
+         // Preserve the generated report and any chats. A callback retry sees
+         // the same approved payment and cannot credit a second coupon.
+         if(order.product===require('../lib/newyear-purchase').CONFIG.product){
+           const annualRef=db.collection('newyearReports').doc(require('../lib/newyear-report').reportId(order.uid));
+           const annual=(await tx.get(annualRef)).data();
+           if(annual?.ownerUid===order.uid&&annual.standalonePurchase===true&&annual.couponGrantId===order.couponSwitchId){
+             tx.update(annualRef,{purchaseOrderId:orderId,couponGrantId:null,...(expiresAtMs&&{[retention.FIELD]:new Date(expiresAtMs)})});
+           }
+         }
+         tx.update(passRef,{state:'available',usedAtMs:null,reportId:null,restoredAtMs:now});
+         conversion={couponGrantId:null,replacedCouponId:order.couponSwitchId,orderId};
+         granted=true;
+       }
+     }
+     if(granted)tx.update(reportRef,{ready:true,readyAtMs:report.readyAtMs||now,state:'ready',paidOrderId:orderId,...conversion,
        ...(expiresAtMs&&{[retention.FIELD]:new Date(expiresAtMs)})});
     }else if(accountExists){
      const patch=entitlement.grantPatch(user,orderId,order.product,now,order.planVersion);
@@ -104,7 +130,7 @@ module.exports=async(req,res)=>{
      }
     }
    }else if(!terminal&&order.status!=='paid'&&!(state===1&&Number(order.lastPayState)===10)){
-    const link=reportOrder && state===1 && resumeUrl(value(body,'payurl'));
+    const link=reportOrder && !order.couponSwitchId && state===1 && resumeUrl(value(body,'payurl'));
     tx.update(orderRef,{lastPayState:state,lastMulNo:mulNo,mul_no:order.mul_no||mulNo,...(link?{resumeUrl:link}:{}),updatedAt:admin.firestore.FieldValue.serverTimestamp()});
    }
    tx.set(eventRef,{orderId,uid:order.uid,state,mulNo,price,receivedAtMs:now,expiresAt:new Date(now+90*86400000)});
