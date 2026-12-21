@@ -11,6 +11,74 @@ function fixture(options={}){const rows=new Map([['users/member',{premium:false}
  async function notify(state,override={}){const r={setHeader(){},status(n){this.code=n;return this},send(v){this.body=v;return this}};await context.module.exports({method:'POST',body:{userid:'green5797',linkval:'test-only',var1:'TAK-TEST-ORDER',goodname:'2027 신년상담 · 30일 이용권',price:8900,pay_state:state,mul_no:'synthetic',...override}},r);return r;}
  Object.assign(context.process.env,options.env||{});
  return {rows,db,notify};}
+
+const eunwol=require('../lib/eunwol-report');
+const eunwolInput={ymd:'19930202',cal:0,time:'',topic:0};
+
+test('Eunwol report opens only after matching PayApp approval and closes after refund',async()=>{
+ const f=fixture();
+ f.rows.set('siteSettings/checkout',{enabled:true});
+ f.rows.set('users/other',{});
+ const run=(operation,extra={})=>eunwol.run(f.db,'member',{operation,comparison:eunwolInput,...extra});
+ assert.deepEqual(await run('prepare'),{state:'available'});
+ await assert.rejects(run('prepare',{checkout:true,expectedPrice:100}),{code:'REPORT_PRICE_CHANGED'});
+ const order=await run('prepare',{checkout:true,expectedPrice:5900});
+ assert.equal(order.state,'checkout');
+ assert.equal(order.price,5900);
+ assert.equal(order.report,undefined);
+ assert.equal((await run('open',{id:order.id})).report,undefined);
+ assert.equal((await run('list')).reports.length,0);
+ await assert.rejects(eunwol.run(f.db,'other',{operation:'open',id:order.id}),{code:'REPORT_NOT_FOUND'});
+ const callback={var1:order.orderId,goodname:order.name,price:5900,mul_no:'72345001'};
+ assert.notEqual((await f.notify(4,{...callback,price:4900})).body,'SUCCESS');
+ assert.equal((await run('open',{id:order.id})).state,'pending');
+ assert.equal((await f.notify(4,callback)).body,'SUCCESS');
+ const paid=await run('open',{id:order.id});
+ assert.equal(paid.state,'ready');
+ assert.equal(paid.report.pages.length+2,25);
+ assert.equal(paid.report.pages.filter(page=>/^\d+월 · /.test(page.title)).length,12);
+ assert(paid.expiresAtMs>Date.now());
+ await f.notify(4,callback);
+ assert.equal(f.rows.get('stats/counters').purchases,1);
+ assert.equal((await run('list',{summaryOnly:true})).reports[0].report,undefined);
+ assert.equal((await f.notify(9,callback)).body,'SUCCESS');
+ assert.equal((await run('open',{id:order.id})).report,undefined);
+});
+
+test('Eunwol coupon registration and use create one report without a payment order',async()=>{
+ const f=fixture();
+ const coupons=require('../lib/report-coupons');
+ const {ADMIN_EMAIL}=require('../lib/admin-access');
+ const {randomUUID}=require('node:crypto');
+ const identity={uid:'admin',email:ADMIN_EMAIL,email_verified:true,signInProvider:'google.com'};
+ const issued=await coupons.run(f.db,identity,{action:'issue',product:eunwol.CONFIG.product,requestId:randomUUID()});
+ const redeemed=await coupons.run(f.db,{uid:'member'},{action:'redeem',code:issued.code});
+ const payload={operation:'coupon-open',comparison:{ymd:'19891108',cal:0,time:'10:15',topic:1},
+  passId:redeemed.pass.couponId,switchToPass:true};
+ const paid=await eunwol.run(f.db,'member',payload);
+ assert.equal(paid.state,'ready');
+ assert.equal(paid.report.pages.length+2,25);
+ assert.equal(paid.expiresAtMs,redeemed.pass.expiresAtMs);
+ assert.equal((await eunwol.run(f.db,'member',payload)).id,paid.id);
+ const pass=f.rows.get('users/member/reportCouponPasses/'+payload.passId);
+ assert.equal(pass.state,'used');
+ assert.equal(pass.reportId,paid.id);
+ assert.equal([...f.rows.keys()].filter(key=>key.startsWith('paymentOrders/')).length,1);
+});
+
+test('Eunwol personalizes the book for 12 birth charts and rejects an invalid date',()=>{
+ const {calculate,validate}=eunwol;
+ assert.throws(()=>validate({ymd:'19930230',cal:0,time:'',topic:0}),{code:'INVALID_EUNWOL_INPUT'});
+ const signatures=new Set();
+ for(let i=0;i<12;i++){
+  const input={ymd:String(1970+i*3)+String(i+1).padStart(2,'0')+'13',cal:0,time:i%2?'10:15':'',topic:i%3};
+  const {pages}=calculate(validate(input));
+  assert.equal(pages.length,23);
+  assert.ok(pages.every(page=>page.title&&page.html&&!page.html.includes('undefined')));
+  signatures.add(pages[2].html+pages[3].html);
+ }
+ assert.equal(signatures.size,12);
+});
 test('request/wait notification followed by paid confirmation clears preliminary state and grants exactly once',async()=>{for(const initial of [1,10]){const f=fixture();await f.notify(initial);assert.equal(f.rows.get('paymentOrders/TAK-TEST-ORDER').lastPayState,initial);const r=await f.notify(4);assert.equal(r.body,'SUCCESS');const paid=f.rows.get('paymentOrders/TAK-TEST-ORDER'),member=f.rows.get('users/member');assert.equal(paid.status,'paid');assert.equal(paid.pay_state,4);assert.equal(paid.lastPayState,4);assert.equal(await hasPass(f.db,'member',member,false),true);const until=member.premiumUntil;await f.notify(4);assert.equal(f.rows.get('users/member').premiumUntil,until);assert.equal(f.rows.get('stats/counters').purchases,1);}});
 test('cancellation after paid is not swallowed by idempotency and a stale request cannot unlock it again',async()=>{const f=fixture();await f.notify(4);await f.notify(9);assert.equal(f.rows.get('paymentOrders/TAK-TEST-ORDER').lastPayState,9);assert.equal(await hasPass(f.db,'member',f.rows.get('users/member'),false),false);await f.notify(1);await f.notify(4);assert.equal(f.rows.get('paymentOrders/TAK-TEST-ORDER').lastPayState,9);assert.equal(await hasPass(f.db,'member',f.rows.get('users/member'),false),false);});
 test('invalid callback credential or price never grants a pass',async()=>{for(const override of [{linkval:'wrong'},{price:1}]){const f=fixture();await f.notify(4,override);assert.equal(f.rows.get('users/member').premium,false);assert.equal(f.rows.get('paymentOrders/TAK-TEST-ORDER').status,'pending');}});
@@ -824,7 +892,8 @@ function simulateCancellation(t,respond){
 test('a valid coupon opens each report immediately on an outstanding request or deposit, even without cancel keys',async t=>{
  const net=simulateCancellation(t);
  for(const [config,comparison] of [[annualOrder.CONFIG,annualOrder.comparison],[dateReport.CONFIG,dateComparison],
-   [require('../lib/relationship-report').CONFIG,{first:0,second:4}],...[...seohwa.reports.values()].map(x=>[x.CONFIG,seohwaComparison])]){
+   [require('../lib/relationship-report').CONFIG,{first:0,second:4}],[eunwol.CONFIG,eunwolInput],
+   ...[...seohwa.reports.values()].map(x=>[x.CONFIG,seohwaComparison])]){
   for(const state of [1,10]){
    const f=await switchFixture(config,comparison);
    assert.equal((await f.notify(state,f.event)).body,'SUCCESS');
