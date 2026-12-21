@@ -118,13 +118,13 @@ test('explicit unsupported timing, mismatched stem, wrong ranking and prediction
  assert.ok(predicts('올해 반드시 승진합니다.'));
  assert.ok(!predicts('반드시 승진한다고 단정할 수 없어요.'));
  const seed=selectMonth(cases[0],'수입·자산',now);
- for(const reading of ['10월이 귀인운이 가장 강한 달이에요.','10월 둘째 주에 승진해요.','11월이 유리해요.','삼월을 보세요.','둘째가 아니라 4주차예요.','甲子의 기운','정관이 두드러져요.','시주에 있는 힘','재회 확률은 95%예요.','이 일을 맡기 전에 준비 비용을 따져 보세요. '.repeat(4)])
+ for(const reading of ['1월이 귀인운이 가장 강한 달이에요.','1월 둘째 주에 승진해요.','10월 경술(庚戌)의 편재를 살펴봐요.','11월이 유리해요.','삼월을 보세요.','둘째가 아니라 4주차예요.','甲子의 기운','정관이 두드러져요.','시주에 있는 힘','재회 확률은 95%예요.','이 일을 맡기 전에 준비 비용을 따져 보세요. '.repeat(4)])
    assert.ok(trialInvalid(seed,{reading}),reading);
- assert.ok(!trialInvalid(seed,{reading:'10월 경술(庚戌)의 편재를 살펴봐요.'}));
+ assert.ok(!trialInvalid(seed,{reading:'1월 신축(辛丑)의 정재를 살펴봐요.'}));
 });
 test('trial adapter accepts exactly the requested function, rejects damaged JSON and wrong months without retry',async()=>{
  const seed=selectMonth(cases[0],'수입·자산',now);
- const valid={title:'먼저 맡아 보기 좋은 일',reading:'새 일이 들어온다면 준비 비용부터 따져 보세요. 10월 경술(庚戌)의 편재는 평소와 다른 방식으로 일해 볼 기회에 눈을 돌리는 힘으로 읽어요. 다만 준비하는 데만 큰돈이 든다면 수입을 얻기 전에 쓸 돈이 많아져요. 지금 쓰는 도구로 한 번 맡아 볼 수 있는지 물어보세요. 새로운 장비는 그 일이 계속될지 보고 골라도 늦지 않아요.',action:'먼저 쓸 돈은 얼마인지 물어보세요.'};
+ const valid={title:'먼저 맡아 보기 좋은 일',reading:'새 일이 들어온다면 준비 비용부터 따져 보세요. 1월 신축(辛丑)의 정재는 반복해서 맡는 일에 들어가는 돈을 챙기는 힘으로 읽어요. 다만 준비하는 데만 큰돈이 든다면 수입을 얻기 전에 쓸 돈이 많아져요. 지금 쓰는 도구로 한 번 맡아 볼 수 있는지 물어보세요. 새로운 장비는 그 일이 계속될지 보고 골라도 늦지 않아요.',action:'먼저 쓸 돈은 얼마인지 물어보세요.'};
  const env={AI_PRIMARY_PROVIDER:'openai',OPENAI_MODEL:MODEL,OPENAI_API_KEY:'fixture'};
  for(const mode of ['ok','malformed','wrong-month','unexpected-key','wrong-tool']){
   let calls=0;

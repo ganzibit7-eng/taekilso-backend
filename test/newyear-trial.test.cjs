@@ -15,7 +15,12 @@ test('trial selection uses computed birth pillars and omits unknown hour and raw
   assert.equal(a.pillars.hour,undefined);
   assert.ok(!JSON.stringify(a).includes('Fixture name'));
   assert.ok(!JSON.stringify(a).includes('1990'));
-  assert.equal(a.period.monthGanZhi,'庚戌');
+  assert.equal(a.period.monthGanZhi,'辛丑');
+  assert.equal(a.month,1);
+  const {buildDecisionGuide}=require('../lib/newyear-decision-guide');
+  const source={...require('../lib/newyear-calculation').calculate(profile),pillars:a.pillars};
+  assert.equal(buildDecisionGuide(source,{linked:false}).areas[1].windows[0].month,10);
+  assert.ok(buildDecisionGuide(source).areas[1].windows[0].links.includes('월지 子·월운지 丑 육합'));
 });
 
 function setup(){
@@ -109,7 +114,7 @@ test('previous purchases keep the archived decision guide even without generatio
   const calculation=require('../lib/newyear-calculation').calculate(profile);
   const snapshot=structuredClone(calculation);
   const legacy=buildDecisionGuide(calculation,{personal:false});
-  const current=buildDecisionGuide(calculation);
+  const current=buildDecisionGuide(calculation,{linked:false});
   assert.notDeepEqual(current,legacy);
   assert.deepEqual(savedDecisionGuide({calculation}),legacy);
   for(const rev of [16,18,20,21]){
