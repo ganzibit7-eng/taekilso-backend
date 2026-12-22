@@ -14,6 +14,24 @@ function fixture(options={}){const rows=new Map([['users/member',{premium:false}
 
 const eunwol=require('../lib/eunwol-report');
 const eunwolInput={ymd:'19930202',cal:0,time:'',topic:0};
+const grantEunwolAI=f=>f.rows.set('users/member',{...f.rows.get('users/member'),aiTransferConsent:{
+ version:require('../lib/ai-transfer-consent').NOTICE_VERSION,state:'granted',revision:1
+}});
+const eunwolModel=async(_,options)=>{
+ const plan=JSON.parse(JSON.parse(options.body).messages[0].content);
+ assert.equal(plan.date,undefined);
+ assert.equal(plan.time,undefined);
+ return {ok:true,json:async()=>({stop_reason:'tool_use',content:[{type:'tool_use',name:'write_eunwol_reading',input:{
+   pages:plan.writingPages.map(({page,basis,title})=>({page,basis,
+     reading:title.replace(/\d+월 · /,'').replaceAll('2027년','새해')+'에서 어떻게 손을 빌리느냐에 따라 같은 부탁도 다르게 들리니 무엇을 얻고 싶은지 '+String.fromCharCode(0xad00+page)+'처럼 차분하게 한 문장으로 만들어 보세요.',
+     judgment:'함께 맡기로 한 범위가 서로 다르게 들릴 때는 상대의 말을 처음부터 다시 옮겨 적고 달라진 책임은 누가 받아갈지 '+String.fromCharCode(0xac00+page)+'처럼 그 자리에서 정확히 물으세요.',
+     action:'내가 맡을 일은 '+String.fromCharCode(0xb098+page)+'라고 따로 적어 두고 상대에게 가능한지 먼저 확인하세요.'
+   }))
+ }}]})};
+};
+const generateEunwol=(f,id,fetchImpl=eunwolModel)=>eunwol.generate(f.db,'member',id,{
+ env:{ANTHROPIC_API_KEY:'fake-test-only'},fetchImpl
+});
 
 test('Eunwol report opens only after matching PayApp approval and closes after refund',async()=>{
  const f=fixture();
@@ -34,10 +52,18 @@ test('Eunwol report opens only after matching PayApp approval and closes after r
  assert.equal((await run('open',{id:order.id})).state,'pending');
  assert.equal((await f.notify(4,callback)).body,'SUCCESS');
  const paid=await run('open',{id:order.id});
- assert.equal(paid.state,'ready');
- assert.equal(paid.report.pages.length+2,25);
- assert.equal(paid.report.pages.filter(page=>/^\d+월 · /.test(page.title)).length,12);
+ assert.equal(paid.state,'paid');
+ assert.equal(paid.report,undefined);
  assert(paid.expiresAtMs>Date.now());
+ await assert.rejects(generateEunwol(f,order.id),{code:'AI_TRANSFER_CONSENT_REQUIRED'});
+ grantEunwolAI(f);
+ const completed=await generateEunwol(f,order.id);
+ assert.equal(completed.state,'ready');
+ assert.equal(completed.report.pages.length+2,25);
+ assert.equal(completed.report.pages.filter(page=>/^\d+월 · /.test(page.title)).length,12);
+ assert.equal(completed.report.writingPlan,undefined);
+ assert.match(completed.report.pages[0].html,/은월의 조언/);
+ assert.deepEqual(await generateEunwol(f,order.id,()=>assert.fail('called model on an existing report')),completed);
  await f.notify(4,callback);
  assert.equal(f.rows.get('stats/counters').purchases,1);
  assert.equal((await run('list',{summaryOnly:true})).reports[0].report,undefined);
@@ -56,14 +82,39 @@ test('Eunwol coupon registration and use create one report without a payment ord
  const payload={operation:'coupon-open',comparison:{ymd:'19891108',cal:0,time:'10:15',topic:1},
   passId:redeemed.pass.couponId,switchToPass:true};
  const paid=await eunwol.run(f.db,'member',payload);
- assert.equal(paid.state,'ready');
- assert.equal(paid.report.pages.length+2,25);
+ assert.equal(paid.state,'paid');
+ assert.equal(paid.report,undefined);
  assert.equal(paid.expiresAtMs,redeemed.pass.expiresAtMs);
  assert.equal((await eunwol.run(f.db,'member',payload)).id,paid.id);
  const pass=f.rows.get('users/member/reportCouponPasses/'+payload.passId);
  assert.equal(pass.state,'used');
  assert.equal(pass.reportId,paid.id);
  assert.equal([...f.rows.keys()].filter(key=>key.startsWith('paymentOrders/')).length,1);
+ grantEunwolAI(f);
+ await assert.rejects(generateEunwol(f,paid.id,async(...args)=>{
+   const response=await eunwolModel(...args),output=await response.json();
+   output.content[0].input.pages[0].reading+=' 가장 중요한 달은 6월이에요.';
+   return {ok:true,json:async()=>output};
+ }),{code:'EUNWOL_GENERATION_FAILED'});
+ assert.equal((await eunwol.run(f.db,'member',{operation:'open',id:paid.id})).state,'paid');
+ assert.equal(f.rows.get('users/member/reportCouponPasses/'+payload.passId).state,'used');
+ let entered,complete;
+ const waiting=new Promise(resolve=>{entered=resolve});
+ const running=generateEunwol(f,paid.id,async(...args)=>{
+   entered();
+   await new Promise(resolve=>{complete=resolve});
+   return eunwolModel(...args);
+ });
+ await waiting;
+ assert.equal((await generateEunwol(f,paid.id,()=>assert.fail('duplicate model call'))).state,'generating');
+ complete();
+ assert.equal((await running).state,'ready');
+});
+
+test('Eunwol reopens an existing calculated edition without asking for AI consent or replacing the text',async()=>{
+ const f=fixture(),id='a'.repeat(64),report=eunwol.calculate(eunwolInput);
+ f.rows.set('users/member/eunwolReports/'+id,{report,ready:true,createdAtMs:Date.now(),readyAtMs:Date.now()});
+ assert.deepEqual((await eunwol.run(f.db,'member',{operation:'open',id})).report,report);
 });
 
 test('Eunwol personalizes the book for 12 birth charts and rejects an invalid date',()=>{
