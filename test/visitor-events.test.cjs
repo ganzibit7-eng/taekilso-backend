@@ -3,7 +3,8 @@ const {create}=require('../lib/visitor-events'),{recordMilestone}=require('../li
 const now=Date.parse('2026-11-11T12:00:00Z');
 function fixture(actor=null,accountCreated=now){
  const rows=new Map();let queue=Promise.resolve(),reads=0,time=now;
- const db={collection:name=>({doc:id=>({key:name+'/'+id})}),runTransaction(fn){const run=queue.then(()=>fn({get:async ref=>{reads++;return {exists:rows.has(ref.key),data:()=>rows.get(ref.key)}},set(ref,value,opts){const old=rows.get(ref.key)||{},out=opts?.merge?{...old}:{};for(const [key,v] of Object.entries(value))out[key]=v?.inc?(old[key]||0)+v.inc:v;rows.set(ref.key,out);}}));queue=run.catch(()=>{});return run;}};
+ const collection=name=>({doc:id=>({key:name+'/'+id,collection:child=>collection(name+'/'+id+'/'+child)})});
+ const db={collection,runTransaction(fn){const run=queue.then(()=>fn({get:async ref=>{reads++;return {exists:rows.has(ref.key),data:()=>rows.get(ref.key)}},set(ref,value,opts){const old=rows.get(ref.key)||{},out=opts?.merge?{...old}:{};for(const [key,v] of Object.entries(value))out[key]=v?.inc?(old[key]||0)+v.inc:v;rows.set(ref.key,out);}}));queue=run.catch(()=>{});return run;}};
  const handler=create({db,auth:{verifyIdToken:async(t,revoked)=>{assert.equal(revoked,true);if(actor instanceof Error)throw actor;return actor;},getUser:async()=>({metadata:{creationTime:new Date(accountCreated).toISOString()}})},secret:'dummy-fixture-key',increment:n=>({inc:n}),now:()=>time});
  return {db,rows,handler,reads:()=>reads,setTime:value=>{time=value;}};
 }
@@ -25,6 +26,19 @@ test('campaign increments only an aggregate on the first recorded daily visit',a
  }
 });
 async function call(f,body=visit,headers={origin:'https://taekilso.com','x-forwarded-for':'192.0.2.1'}){const res=response();await f.handler({method:'POST',headers,body},res);return res;}
+test('Instagram signup and trial milestones require a new account or a saved trial',async()=>{
+ const event=field=>({kind:'funnel',field,session:'a'.repeat(32)});
+ const actor={uid:'member',firebase:{sign_in_provider:'google.com'}};
+ const headers={origin:'https://taekilso.com',authorization:'Bearer fixture'};
+ assert.equal((await call(fixture(),event('igAnnualSignup'))).code,401);
+ assert.equal((await call(fixture(actor,now-3600000),event('igAnnualSignup'),headers)).body.reason,'EXISTING_MEMBER');
+ const f=fixture(actor);
+ assert.equal((await call(f,event('igAnnualSignup'),headers)).body.recorded,true);
+ assert.equal((await call(f,event('igAnnualTrial'),headers)).body.reason,'TRIAL_NOT_READY');
+ f.rows.set('users/member/newyearTrials/2027',{status:'ready'});
+ assert.equal((await call(f,event('igAnnualTrial'),headers)).body.recorded,true);
+ assert.equal((await call(f,event('igAnnualTrial'),headers)).body.reason,'DUPLICATE');
+});
 test('public report totals count only rendered first pages and deduplicate delivery retries',async()=>{
  const f=fixture(),send=(field,id)=>call(f,{kind:'activity',field,eventId:id.repeat(32)});
  await send('preview_wealth','a');
