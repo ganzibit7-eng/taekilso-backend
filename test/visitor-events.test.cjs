@@ -94,6 +94,17 @@ test('activity totals are independent, idempotent and assigned to the action day
    assert.equal((await call(f,invalid)).code,400);
  }
 });
+test('annual preview counts only named actions without birth, month or checkout data',async()=>{
+ const f=fixture();
+ for(const field of ['annualDaily','annualTrialRead','annualCompare','annualPages','annualPrice','annualResume','annualCompanion']){
+   const action={kind:'activity',field,eventId:'b'.repeat(32)};
+   assert.equal((await call(f,{...action,month:8})).code,400);
+   assert.equal((await call(f,action)).body.recorded,true);
+   assert.equal((await call(f,action)).body.reason,'DUPLICATE');
+   assert.equal(f.rows.get('dailyFunnel/2026-11-11')[field],1);
+ }
+ assert.equal((await call(f,{kind:'activity',field:'annualPaid',eventId:'c'.repeat(32)})).code,400);
+});
 test('new signup counts without a preview or start and uses the account creation date',async()=>{
  const created=Date.parse('2026-11-11T14:59:00Z');
  const f=fixture({uid:'member',email:'test@example.invalid'},created);
