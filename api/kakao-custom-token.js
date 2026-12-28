@@ -146,6 +146,9 @@ module.exports = async (req, res) => {
     const profileData = account.profile || {};
 
     await assertMemberAllowed(admin.firestore(), {uid, email:account.email,email_verified:account.is_email_verified===true});
+    // Do not interrupt sign-in if the optional verified email isn't available.
+    await require('../lib/signup-discount').rememberKakao(admin.firestore(),uid,account)
+      .catch(()=>console.warn('[kakao-custom-token] signup proof unavailable'));
 
     const customToken = await admin.auth().createCustomToken(uid, {
       loginProvider: 'kakao'

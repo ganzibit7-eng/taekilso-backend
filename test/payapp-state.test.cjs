@@ -3,8 +3,8 @@ const {hasPass}=require('../lib/newyear-access');
 function fixture(options={}){const rows=new Map([['users/member',{premium:false}],['paymentOrders/TAK-TEST-ORDER',{uid:'member',product:'taekilso_premium_30days',amount:8900,status:'pending'}]]);let queue=Promise.resolve();
  function apply(old,value){if(value&&typeof value==='object'&&'increment'in value)return (Number(old)||0)+value.increment;if(value&&typeof value==='object'&&!Array.isArray(value)&&!(value instanceof Date)){const result={...old};for(const [k,v]of Object.entries(value))result[k]=apply(result[k],v);return result;}return value;}
  function put(key,value,merge=true){rows.set(key,apply(merge?rows.get(key):{},value));}
- const ref=key=>({id:key.split('/').at(-1),async get(){return {id:this.id,exists:rows.has(key),data:()=>rows.get(key)}},async set(v,o){put(key,v,o?.merge)},async update(v){put(key,v)},collection:name=>collection(key+'/'+name),key});
- const collection=col=>({doc:id=>ref(col+'/'+id),where(field,op,value){return {select(){return this},limit(){return this},orderBy(){return this},async get(){return {docs:[...rows].filter(([k,v])=>k.startsWith(col+'/')&&(op==='>'?v[field]>value:v[field]===value)).map(([k,v])=>({id:k.split('/').at(-1),data:()=>v}))}}}}});
+ const ref=key=>({id:key.split('/').at(-1),async get(){return {id:this.id,exists:rows.has(key),data:()=>rows.get(key),createTime:key==='users/member'?options.joined:undefined}},async set(v,o){put(key,v,o?.merge)},async update(v){put(key,v)},collection:name=>collection(key+'/'+name),key});
+ const collection=col=>({doc:id=>ref(col+'/'+id),where(field,op,value){return {select(){return this},limit(){return this},orderBy(){return this},async get(){return {docs:[...rows].filter(([k,v])=>k.startsWith(col+'/')&&(op==='array-contains-any'?v[field]?.some(x=>value.includes(x)):op==='>'?v[field]>value:v[field]===value)).map(([k,v])=>({id:k.split('/').at(-1),data:()=>v}))}}}}});
  const db={collection,runTransaction(fn){const job=queue.then(()=>fn({get:r=>r.get(),set(r,v,o){put(r.key,v,o?.merge===true)},create(r,v){assert(!rows.has(r.key));put(r.key,v,false)},update(r,v){put(r.key,v)}}));queue=job.catch(()=>{});return job}};
  const admin={apps:[{}],firestore:()=>db};if(options.deleted)admin.auth=()=>({async getUser(){throw Object.assign(new Error('gone'),{code:'auth/user-not-found'})}});admin.firestore.FieldValue={increment:n=>({increment:n}),serverTimestamp:()=>Date.now()};
  const filename=path.resolve(__dirname,'../api/payapp-feedback.js'),realRequire=createRequire(filename),context={module:{exports:{}},require:n=>n==='firebase-admin'?admin:realRequire(n),process:{env:{PAYAPP_LINKVAL:'test-only'}},Buffer,Date,console:{error(){},warn(){},log(){}}};vm.runInNewContext(fs.readFileSync(filename,'utf8'),context,{filename});
@@ -1035,6 +1035,97 @@ test('a newly registered code may replace a same-price pending order only with c
   }
   assert.equal(cancel.mock.callCount(),calls+Number(mode!=='unissued'));
  }
+});
+const welcomeStart=Date.parse('2026-12-28T21:33:00+09:00');
+function newcomer(time=welcomeStart){
+ const f=fixture({joined:{toMillis:()=>time}});
+ f.rows.set('siteSettings/checkout',{enabled:true});
+ return f;
+}
+const signup=require('../lib/signup-discount');
+function mockNewAccount(t){
+ return t.mock.method(signup,'lookup',async uid=>({uid,metadata:{creationTime:new Date(welcomeStart).toISOString()}}));
+}
+test('signup coupon checks immutable signup time, not profile edits, and takes priority without stacking',async t=>{
+ mockNewAccount(t);
+ const read=async f=>(await wallet.run(f.db,{uid:'member'},{action:'wallet',nextReport:true},()=>welcomeStart+60000)).nextReport;
+ const old=newcomer(welcomeStart-1);
+ old.rows.get('users/member').createdAt=welcomeStart+100;
+ assert.equal((await read(old)).state,'none');
+ assert.equal((await read(newcomer(welcomeStart+90000))).state,'none');
+ const f=newcomer();
+ assert.equal((await read(f)).amount,2000);
+ const pass=await discountCode(f,welcomeStart);
+ const offer=await read(f);
+ assert.equal(offer.amount,2000);
+ assert.equal(offer.codes[0].couponId,pass.couponId);
+ const buy=payload=>dateReport.run(f.db,'member',{...prepareDate,nextReport:true,...payload},welcomeStart+60000);
+ const quote=await buy({discountConfirmed:3000});
+ assert.deepEqual(quote,{state:'next-discount',amount:2000,price:3900});
+ await assert.rejects(buy({discountConfirmed:2000,discountPassId:pass.couponId}),{code:'REPORT_DISCOUNT_CHANGED'});
+ const orders=await Promise.allSettled([buy({discountConfirmed:2000}),buy({discountConfirmed:2000})]);
+ const success=orders.filter(r=>r.value?.state==='checkout');
+ assert.equal(success.length,1);
+ const buy1=success[0].value;
+ assert.equal((await read(f)).state,'reserved');
+ assert.equal((await read(f)).amount,2000);
+ const cb={var1:buy1.orderId,goodname:buy1.name,mul_no:'8527346',price:3900};
+ assert.equal((await f.notify(4,cb)).body,'SUCCESS');
+ assert.equal((await read(f)).discountPassId,pass.couponId);
+ assert.equal((await read(f)).automatic,'available');
+});
+test('signup discount follows all 8 checkout types through pending, approval, duplicate and full refund',async t=>{
+ mockNewAccount(t);
+ const cases=[[annualOrder.CONFIG,annualOrder.comparison],[dateReport.CONFIG,dateComparison],
+   [require('../lib/relationship-report').CONFIG,{first:0,second:4}],[eunwol.CONFIG,eunwolInput],
+   ...[...seohwa.reports.values()].map(service=>[service.CONFIG,seohwaComparison])];
+ assert.equal(cases.length,8);
+ for(const [config,comparison] of cases){
+   const f=newcomer();
+   await seohwaTransfer.manage(f.db,'member',{operation:'grant',noticeVersion:seohwaTransfer.NOTICE_VERSION,expectedRevision:0});
+   const price=config.price-2000,now=welcomeStart+60000;
+   const run=extra=>require('../lib/account-report').run(config,f.db,'member',
+     {operation:'prepare',comparison,checkout:true,nextReport:true,expectedPrice:config.price,...extra},now);
+   assert.deepEqual(await run({}),{state:'next-discount',amount:2000,price});
+   const buy=await run({discountConfirmed:2000});
+   assert.equal(buy.price,price);
+   const cb={var1:buy.orderId,goodname:buy.name,price,mul_no:'329134',payurl:'https://payapp.kr/test'};
+   assert.equal((await f.notify(1,cb)).body,'SUCCESS');
+   const pending=await run({allowResume:true});
+   assert.equal(pending.discount,2000);
+   assert.equal(pending.price,price);
+   assert.equal((await f.notify(4,{...cb,price:price+1000})).body,'INVALID_PRICE');
+   for(let i=0;i<2;i++)assert.equal((await f.notify(4,cb)).body,'SUCCESS');
+   assert.equal(f.rows.get('stats/counters').revenue,price);
+   assert.equal((await benefit.status(f.db,'member',null,null,now)).amount,1000);
+   assert.equal((await f.notify(9,cb)).body,'SUCCESS');
+   assert.equal((await benefit.status(f.db,'member',null,null,now)).amount,2000);
+ }
+});
+test('verified account evidence prevents repeat signup claims across providers, profile restoration and rejoining',async t=>{
+ const f=newcomer(),now=welcomeStart+30000;
+ const google={metadata:{creationTime:new Date(welcomeStart).toISOString()},email:'Member@Example.invalid',emailVerified:true,providerData:[{providerId:'google.com',uid:'stable-id'}]};
+ const account=mockNewAccount(t);
+ account.mock.mockImplementation(async uid=>uid==='member'?google:{metadata:google.metadata});
+ const other=uid=>signup.check(f.db,uid,null,{exists:true,createTime:welcomeStart},now,order=>['pending','paid'].includes(order.status));
+ const buy=extra=>dateReport.run(f.db,'member',{...prepareDate,nextReport:true,...extra},now);
+ const first=await buy({discountConfirmed:2000});
+ const row=f.rows.get('paymentOrders/'+first.orderId);
+ assert.equal(row.signupCouponKeys.length,3);
+ assert.doesNotMatch(JSON.stringify(row),/stable-id|example.invalid/i);
+ assert.equal([...f.rows.keys()].filter(k=>k.startsWith('signupCouponGuards/')).length,new Set(row.signupCouponKeys.map(k=>k.slice(0,3))).size);
+ const uid='kakao_123';
+ f.rows.set('users/'+uid,{email:google.email});
+ await signup.rememberKakao(f.db,uid,{email:google.email,is_email_verified:false});
+ assert.ok(await other(uid));
+ await signup.rememberKakao(f.db,uid,{email:google.email.toLowerCase(),is_email_verified:true});
+ assert.equal(await other(uid),undefined);
+ assert.equal((await f.notify(4,{var1:first.orderId,goodname:first.name,price:3900,mul_no:'807755'})).body,'SUCCESS');
+ assert.equal(await other(uid),undefined);
+ account.mock.mockImplementation(async()=>({...google,email:'different@example.invalid'}));
+ assert.equal(await other('new-uid'),undefined);
+ account.mock.mockImplementation(async()=>({metadata:{creationTime:new Date(welcomeStart-1).toISOString()}}));
+ assert.equal(await other('restored'),undefined);
 });
 test('catalogue migration protects checkout, coupon reservations, callbacks and historical refunds',async()=>{
  const cases=[[annualOrder.CONFIG,annualOrder.comparison,6900,9900],[dateReport.CONFIG,dateComparison,3900,5900],
