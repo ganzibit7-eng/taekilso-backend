@@ -370,13 +370,13 @@ test('an in-flight request may not send a fallback after the consent revision ch
 test('annual checkout persists a single PayApp link before navigation and reuses it on return',async()=>{
  const result='https://payapp.kr/fixture';
  const f=serviceFixture({premium:false},async(url,{body})=>{
-   assert.equal(url,'https://api.payapp.kr/oapi/v2');assert.equal(body.get('price'),'6900');assert.equal(body.get('smsuse'),'n');
+   assert.equal(url,'https://api.payapp.kr/oapi/v2');assert.equal(body.get('price'),'9900');assert.equal(body.get('smsuse'),'n');
    return new Response(new URLSearchParams({state:'1',payurl:result,mul_no:'1234'}));
  });
  f.rows.set('siteSettings/checkout',{enabled:true});
  const run=async(extra={})=>{const r=res();await f.handler({body:{operation:'prepare-purchase',...extra}},r);assert.equal(r.code,200);return r.body};
  assert.equal((await run()).state,'available');assert.equal(f.calls(),0);
- const payload={checkout:true,hostedCheckout:true};
+ const payload={checkout:true,expectedPrice:9900,hostedCheckout:true};
  await Promise.all([run(payload),run(payload)]);
  const resumed=await run();assert.equal(resumed.resumeUrl,result);assert.equal((await run(payload)).resumeUrl,result);
  assert.equal(f.calls(),1);const [[key,order]]=Array.from(f.rows).filter(([k])=>k.startsWith('paymentOrders/TAK-'));
@@ -388,7 +388,7 @@ test('annual checkout persists a single PayApp link before navigation and reuses
 test('an ambiguous annual handoff cannot start another provider request even after the legacy retry window',async()=>{
  const f=serviceFixture({premium:false},async()=>{throw Error('timeout')});
  f.rows.set('siteSettings/checkout',{enabled:true});
- const run=async()=>{const r=res();await f.handler({body:{operation:'prepare-purchase',checkout:true,hostedCheckout:true}},r);return r.body};
+ const run=async()=>{const r=res();await f.handler({body:{operation:'prepare-purchase',checkout:true,expectedPrice:9900,hostedCheckout:true}},r);return r.body};
  assert.equal((await run()).state,'pending');
  const [[key,order]]=Array.from(f.rows).filter(([k])=>k.startsWith('paymentOrders/TAK-'));
  f.rows.set(key,{...order,createdAtMs:Date.now()-3600000});

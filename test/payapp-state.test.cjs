@@ -40,14 +40,14 @@ test('Eunwol report opens only after matching PayApp approval and closes after r
  const run=(operation,extra={})=>eunwol.run(f.db,'member',{operation,comparison:eunwolInput,...extra});
  assert.deepEqual(await run('prepare'),{state:'available'});
  await assert.rejects(run('prepare',{checkout:true,expectedPrice:100}),{code:'REPORT_PRICE_CHANGED'});
- const order=await run('prepare',{checkout:true,expectedPrice:5900});
+ const order=await run('prepare',{checkout:true,expectedPrice:6900});
  assert.equal(order.state,'checkout');
- assert.equal(order.price,5900);
+ assert.equal(order.price,6900);
  assert.equal(order.report,undefined);
  assert.equal((await run('open',{id:order.id})).report,undefined);
  assert.equal((await run('list')).reports.length,0);
  await assert.rejects(eunwol.run(f.db,'other',{operation:'open',id:order.id}),{code:'REPORT_NOT_FOUND'});
- const callback={var1:order.orderId,goodname:order.name,price:5900,mul_no:'72345001'};
+ const callback={var1:order.orderId,goodname:order.name,price:6900,mul_no:'72345001'};
  assert.notEqual((await f.notify(4,{...callback,price:4900})).body,'SUCCESS');
  assert.equal((await run('open',{id:order.id})).state,'pending');
  assert.equal((await f.notify(4,callback)).body,'SUCCESS');
@@ -169,7 +169,7 @@ const dateReport=require('../lib/date-report');
 const seohwa=require('../lib/seohwa-report');
 const seohwaTransfer=require('../lib/ai-transfer-consent');
 const seohwaComparison={profile:{y:1990,m:1,d:1,calType:'solar',hourValue:'unknown',gender:'female'},choice:1};
-const seohwaCheckout={operation:'prepare',comparison:seohwaComparison,checkout:true,expectedPrice:5900};
+const seohwaCheckout={operation:'prepare',comparison:seohwaComparison,checkout:true,expectedPrice:8900};
 
 test('서화 결제·본편·별도 상담 3회는 같은 회원과 결제에 연결된다',async()=>{
  const f=fixture(),user='users/member';
@@ -183,7 +183,7 @@ test('서화 결제·본편·별도 상담 3회는 같은 회원과 결제에 �
  const created=await seohwa.run(f.db,'member',seohwaCheckout);
  const {id,orderId}=created;
  const status={operation:'checkout-status',orderId};
- assert.equal(created.price,5900);
+ assert.equal(created.price,8900);
  assert.equal((await seohwa.run(f.db,'member',seohwaCheckout)).state,'pending');
  assert.deepEqual(await seohwa.run(f.db,'member',status),{state:'pending',waiting:'provider'});
  await assert.rejects(seohwa.run(f.db,'other',status),{code:'REPORT_ORDER_NOT_FOUND'});
@@ -261,7 +261,7 @@ test('a delayed final PayApp refund reverses only the previous sale after the sa
  const admin={uid:'operator',email:require('../lib/admin-access').ADMIN_EMAIL,signInProvider:'google.com',email_verified:true};
  const member={uid:'member'};
  f.rows.set('siteSettings/checkout',{enabled:true});
- const purchase=await dateReport.run(f.db,'member',{operation:'prepare',comparison:dateComparison,checkout:true});
+ const purchase=await dateReport.run(f.db,'member',{operation:'prepare',comparison:dateComparison,checkout:true,expectedPrice:5900});
  const callback={var1:purchase.orderId,goodname:purchase.name,price:purchase.price};
  assert.equal((await f.notify(4,callback)).body,'SUCCESS');
  assert.equal((await f.notify(70,{...callback,price:100,orig_price:purchase.price,orig_mul_no:'synthetic',mul_no:'partial-coupon-test'})).body,'SUCCESS');
@@ -299,7 +299,7 @@ test('new paid reports expire at the deadline and a later purchase is a separate
  const f=fixture(),service=seohwa.reports.get('dogyeom');
  f.rows.set('siteSettings/checkout',{enabled:true});
  await seohwaTransfer.manage(f.db,'member',{operation:'grant',noticeVersion:seohwaTransfer.NOTICE_VERSION,expectedRevision:0});
- const initial=await service.run(f.db,'member',seohwaCheckout);
+ const initial=await service.run(f.db,'member',{...seohwaCheckout,expectedPrice:9900});
  const event={var1:initial.orderId,price:initial.price,goodname:initial.name};
  assert.equal((await f.notify(4,event)).body,'SUCCESS');
  const order=f.rows.get('paymentOrders/'+initial.orderId),deadline=anniversary(order.paidAtMs);
@@ -315,7 +315,7 @@ test('new paid reports expire at the deadline and a later purchase is a separate
  f.rows.set(key,{...f.rows.get(key),[FIELD]:new Date(Date.now()-1)});
  await assert.rejects(f.db.runTransaction(tx=>service.reserve(f.db,tx,'member',initial.id,1,{})),{code:'REPORT_EXPIRED'});
 
- const renewal=await account.run(service.CONFIG,f.db,'member',seohwaCheckout,deadline);
+ const renewal=await account.run(service.CONFIG,f.db,'member',{...seohwaCheckout,expectedPrice:9900},deadline);
  assert.equal(renewal.state,'checkout');
  assert.equal(renewal.id,initial.id);
  assert.notEqual(renewal.orderId,initial.orderId);
@@ -333,7 +333,7 @@ test('delayed PayApp callback uses the sale approval date for report retention',
  f.rows.set('siteSettings/checkout',{enabled:true});
  const approved=Date.parse('2026-02-19T13:10:20+09:00');
  const result=await account.run(relationship.CONFIG,f.db,'member',{
-  operation:'prepare',checkout:true,expectedPrice:4900,comparison:{first:1,second:2}
+  operation:'prepare',checkout:true,expectedPrice:7900,comparison:{first:1,second:2}
  },approved-1000);
  const event={var1:result.orderId,price:result.price,goodname:result.name,pay_date:'2026-02-19 13:10:20'};
  assert.equal((await f.notify(4,event)).body,'SUCCESS');
@@ -343,7 +343,7 @@ test('delayed PayApp callback uses the sale approval date for report retention',
 test('report orders started before the notice keep their original access terms',async()=>{
  const f=fixture(),account=require('../lib/account-report'),relationship=require('../lib/relationship-report');
  f.rows.set('siteSettings/checkout',{enabled:true});
- const made=await account.run(relationship.CONFIG,f.db,'member',{operation:'prepare',checkout:true,expectedPrice:4900,comparison:{first:1,second:2}});
+ const made=await account.run(relationship.CONFIG,f.db,'member',{operation:'prepare',checkout:true,expectedPrice:7900,comparison:{first:1,second:2}});
  const row=f.rows.get('paymentOrders/'+made.orderId);
  delete row.reportRetentionVersion;
  const event={var1:made.orderId,price:made.price,goodname:made.name};
@@ -400,7 +400,7 @@ test('administrator-only report grants use the verified Google identity and neve
  assert.equal((await featured('unverified',{operation:'list'})).value.reports.length,0);
  assert.equal((await featured('owner',{operation:'list'})).value.reports[0].adminPreview,true);
  await seohwaTransfer.manage(f.db,'other',{operation:'grant',noticeVersion:seohwaTransfer.NOTICE_VERSION,expectedRevision:0});
- assert.equal((await featured('member',{...seohwaCheckout,adminPreview:true})).value.state,'paused');
+ assert.equal((await featured('member',{...seohwaCheckout,expectedPrice:9900,adminPreview:true})).value.state,'paused');
  const row=f.rows.get('users/member/dogyeomReports/'+id);
  row.report.body=[{title:'제목',highlight:'요약',basis:{meaning:'근거'}}];
  await assert.rejects(f.db.runTransaction(tx=>service.reserve(f.db,tx,'member',id,0,{})),{status:403});
@@ -426,9 +426,9 @@ test('administrator-only report grants use the verified Google identity and neve
  const standard=await account.run(service.CONFIG,f.db,'member',{operation:'prepare',comparison:seohwaComparison});
  assert.equal(standard.state,'paused');
  f.rows.set('siteSettings/checkout',{enabled:true});
- const regularOrder=await featured('member',{...seohwaCheckout,adminPreview:true});
+ const regularOrder=await featured('member',{...seohwaCheckout,expectedPrice:9900,adminPreview:true});
  assert.equal(regularOrder.value.state,'checkout');
- assert.equal(regularOrder.value.price,5900);
+ assert.equal(regularOrder.value.price,9900);
  assert.equal(regularOrder.value.adminPreview,undefined);
 });
 
@@ -437,12 +437,12 @@ test('신년운세 단품의 승인·중복 통보·환불은 해당 리포트�
  const annual=require('../lib/newyear-purchase'),account=require('../lib/account-report');
  f.rows.set('siteSettings/checkout',{enabled:true});
  const existing=f.rows.get('users/member');
- const input={operation:'prepare',comparison:annual.comparison,allowResume:true,checkout:true};
+ const input={operation:'prepare',comparison:annual.comparison,allowResume:true,checkout:true,expectedPrice:9900};
  const results=await Promise.all([account.run(annual.CONFIG,f.db,'member',input),account.run(annual.CONFIG,f.db,'member',input)]);
  const created=results.find(result=>result.state==='checkout');
- assert.equal(created.price,6900);
+ assert.equal(created.price,9900);
  assert.equal(results.filter(result=>result.state==='pending').length,1);
- const event={var1:created.orderId,price:6900,goodname:annual.CONFIG.name};
+ const event={var1:created.orderId,price:9900,goodname:annual.CONFIG.name};
  assert.equal(await annual.entitled(f.db,'member'),false);
  assert.equal(await annual.paymentState(f.db,'someone-else',created.orderId),'missing');
  assert.equal((await f.notify(4,{...event,price:8900})).body,'INVALID_PRICE');
@@ -454,7 +454,7 @@ test('신년운세 단품의 승인·중복 통보·환불은 해당 리포트�
  assert.equal((await annual.grant(f.db,'member',null,granted.expiresAtMs-1)).orderId,created.orderId);
  assert.equal(await annual.grant(f.db,'member',null,granted.expiresAtMs),null);
  assert.equal(await annual.paymentState(f.db,'member',created.orderId,granted.expiresAtMs),'expired');
- assert.equal(f.rows.get('stats/counters').revenue,6900);
+ assert.equal(f.rows.get('stats/counters').revenue,9900);
  assert.deepEqual(f.rows.get('users/member'),existing);
  assert.equal((await f.notify(9,event)).body,'SUCCESS');
  assert.equal(await annual.entitled(f.db,'member'),false);
@@ -468,10 +468,10 @@ test('각 대표 리포트의 승인과 후속 상담은 본인 주문과 담당
   const f=fixture(), service=seohwa.reports.get(consultant);
   f.rows.set('siteSettings/checkout',{enabled:true});
   await seohwaTransfer.manage(f.db,'member',{operation:'grant',noticeVersion:seohwaTransfer.NOTICE_VERSION,expectedRevision:0});
-  const created=await service.run(f.db,'member',seohwaCheckout);
+  const created=await service.run(f.db,'member',{...seohwaCheckout,expectedPrice:service.CONFIG.price});
   const {id,orderId}=created;
   const status={operation:'checkout-status',orderId};
-  assert.equal(created.price,5900);
+  assert.equal(created.price,consultant==='dogyeom'?9900:8900);
   const event={var1:orderId,price:created.price,goodname:created.name};
   const wrong=seohwa.reports.get(consultant==='dogyeom'?'mujin':'dogyeom');
   await assert.rejects(wrong.run(f.db,'member',status),{code:'REPORT_ORDER_NOT_FOUND'});
@@ -581,7 +581,7 @@ test('신년 주요 시기와 10년 흐름은 계산 구간과 출생값에 맞�
  }
  assert.equal(buildDecisionGuide(null),null);
 });
-const prepareDate={operation:'prepare',comparison:dateComparison,checkout:true};
+const prepareDate={operation:'prepare',comparison:dateComparison,checkout:true,expectedPrice:5900};
 test('comparison stays free to preview, single-order purchases are blocked while paused, and existing premium can save',async()=>{
  const f=fixture();
  assert.deepEqual(await dateReport.run(f.db,'member',prepareDate),{state:'paused'});
@@ -602,17 +602,17 @@ test('a single payment issues one account-bound date report; refund removes only
  const attempts=await Promise.all([dateReport.run(f.db,'member',prepareDate),dateReport.run(f.db,'member',prepareDate)]);
  const purchase=attempts.find(a=>a.state==='checkout');
  assert(purchase);
- assert.equal(purchase.price,3900);
+ assert.equal(purchase.price,5900);
  assert.equal(attempts.filter(a=>a.state==='pending').length,1);
  assert.deepEqual(await dateReport.run(f.db,'member',{operation:'open',id:purchase.id}),{state:'pending'});
  await assert.rejects(dateReport.run(f.db,'another-member',{operation:'open',id:purchase.id}),{code:'REPORT_NOT_FOUND'});
- const pay={var1:purchase.orderId,price:3900,goodname:purchase.name};
+ const pay={var1:purchase.orderId,price:5900,goodname:purchase.name};
  assert.equal((await f.notify(4,{...pay,price:3800})).body,'INVALID_PRICE');
  assert.equal((await f.notify(4,pay)).body,'SUCCESS');
  assert.equal((await f.notify(4,pay)).body,'SUCCESS');
  assert.equal((await dateReport.run(f.db,'member',{operation:'list'})).reports.length,1);
  assert.equal((await dateReport.run(f.db,'member',prepareDate)).state,'ready');
- assert.equal(f.rows.get('stats/counters').revenue,3900);
+ assert.equal(f.rows.get('stats/counters').revenue,5900);
  assert.equal(f.rows.get('users/member').aiQuestionCredits,7);
  assert.equal(f.rows.get('users/member').premium,false);
  assert.equal((await f.notify(9,pay)).body,'SUCCESS');
@@ -621,10 +621,10 @@ test('a single payment issues one account-bound date report; refund removes only
  assert.equal(f.rows.get('stats/counters').revenue,0);
  assert.equal(f.rows.get('users/member').aiQuestionCredits,7);
 });
-test('4,900-won relationship report stays paused for everyone and issues only to its purchaser after confirmation',async()=>{
+test('7,900-won relationship report stays paused for everyone and issues only to its purchaser after confirmation',async()=>{
  const f=fixture();
  const relationship=require('../lib/relationship-report');
- const purchaseRequest={operation:'prepare',comparison:{first:2,second:5},checkout:true,expectedPrice:4900};
+ const purchaseRequest={operation:'prepare',comparison:{first:2,second:5},checkout:true,expectedPrice:7900};
  await f.notify(4); // Existing premium still applies only to its included benefits.
  assert.deepEqual(await relationship.run(f.db,'member',purchaseRequest),{state:'paused'});
  f.rows.set('siteSettings/checkout',{enabled:true});
@@ -633,11 +633,11 @@ test('4,900-won relationship report stays paused for everyone and issues only to
  const pending=await Promise.all([relationship.run(f.db,'member',purchaseRequest),relationship.run(f.db,'member',purchaseRequest)]);
  const purchase=pending.find(item=>item.state==='checkout');
  assert(purchase);
- assert.equal(purchase.price,4900);
+ assert.equal(purchase.price,7900);
  assert.equal(pending.filter(item=>item.state==='pending').length,1);
  assert.deepEqual(await relationship.run(f.db,'member',{operation:'open',id:purchase.id}),{state:'pending'});
  await assert.rejects(relationship.run(f.db,'other',{operation:'open',id:purchase.id}),{code:'REPORT_NOT_FOUND'});
- const pay={var1:purchase.orderId,price:4900,goodname:purchase.name};
+ const pay={var1:purchase.orderId,price:7900,goodname:purchase.name};
  assert.equal((await f.notify(4,{...pay,price:3900})).body,'INVALID_PRICE');
  assert.equal((await f.notify(4,{...pay,goodname:dateReport.NAME})).body,'INVALID_PRODUCT_NAME');
  assert.equal((await f.notify(4,pay)).body,'SUCCESS');
@@ -656,16 +656,16 @@ test('4,900-won relationship report stays paused for everyone and issues only to
  const compact=await relationship.run(f.db,'member',{operation:'list',summaryOnly:true});
  assert.deepEqual(compact.reports[0].days,stored.report.people.map(person=>person.day));
  assert.equal(compact.reports[0].report,undefined);
- assert.equal(f.rows.get('stats/counters').revenue,13800);
+ assert.equal(f.rows.get('stats/counters').revenue,16800);
  assert.equal((await f.notify(9,pay)).body,'SUCCESS');
  assert.equal((await relationship.run(f.db,'member',{operation:'list'})).reports.length,0);
  assert.equal(f.rows.get('users/member').premium,true);
  assert.equal(f.rows.get('stats/counters').revenue,8900);
 });
-for(const previousPrice of [3900,5900]) test('an existing '+previousPrice+'-won relationship order resumes and refunds at its original amount',async()=>{
+for(const previousPrice of [3900,4900,5900]) test('an existing '+previousPrice+'-won relationship order resumes and refunds at its original amount',async()=>{
  const relationship=require('../lib/relationship-report');
  const account=require('../lib/account-report');
- const f=fixture(), input={operation:'prepare',comparison:{first:2,second:5},checkout:true,allowResume:true,expectedPrice:4900};
+ const f=fixture(), input={operation:'prepare',comparison:{first:2,second:5},checkout:true,allowResume:true,expectedPrice:7900};
  f.rows.set('siteSettings/checkout',{enabled:true});
  const legacy={...relationship.CONFIG,price:previousPrice};
  const order=await account.run(legacy,f.db,'member',{...input,expectedPrice:previousPrice});
@@ -703,12 +703,12 @@ test('도겸 이전 화면은 신규 주문을 만들지 않고 기존 주문은
  await seohwaTransfer.manage(f.db,'member',{operation:'grant',noticeVersion:seohwaTransfer.NOTICE_VERSION,expectedRevision:0});
  f.rows.set('siteSettings/checkout',{enabled:true});
  const orderCount=()=>[...f.rows.values()].filter(row=>row.product===service.CONFIG.product).length;
- for (const expectedPrice of [undefined,8900]) {
+ for (const expectedPrice of [undefined,5900,8900]) {
   await assert.rejects(service.run(f.db,'member',{...seohwaCheckout,expectedPrice}),{code:'REPORT_PRICE_CHANGED'});
  }
  assert.equal(orderCount(),0);
- const created=await service.run(f.db,'member',seohwaCheckout);
- assert.equal(created.price,5900);
+ const created=await service.run(f.db,'member',{...seohwaCheckout,expectedPrice:9900});
+ assert.equal(created.price,9900);
  const order=f.rows.get('paymentOrders/'+created.orderId);
  const event={var1:created.orderId,price:8900,goodname:created.name};
  assert.notEqual((await f.notify(4,event)).body,'SUCCESS');
@@ -730,7 +730,7 @@ test('using a coupon before the JS request notification blocks the old checkout 
  const f=fixture(), coupons=require('../lib/report-coupons');
  const operator={uid:'operator',email:require('../lib/admin-access').ADMIN_EMAIL,signInProvider:'google.com',email_verified:true};
  f.rows.set('siteSettings/checkout',{enabled:true});
- const purchase=await dateReport.run(f.db,'member',{operation:'prepare',comparison:dateComparison,checkout:true});
+ const purchase=await dateReport.run(f.db,'member',{operation:'prepare',comparison:dateComparison,checkout:true,expectedPrice:5900});
  const coupon=await coupons.run(f.db,operator,{action:'issue',product:dateReport.PRODUCT,requestId:require('node:crypto').randomUUID()});
  const {pass}=await coupons.run(f.db,{uid:'member'},{action:'redeem',code:coupon.code});
  const opened=await dateReport.run(f.db,'member',{operation:'coupon-open',comparison:dateComparison,passId:pass.couponId});
@@ -767,16 +767,16 @@ test('only one discounted report, including concurrent orders, verified amount, 
  const f=returning();
  await seohwaTransfer.manage(f.db,'member',{operation:'grant',noticeVersion:seohwaTransfer.NOTICE_VERSION,expectedRevision:0});
  const buy=payload=>seohwa.run(f.db,'member',payload);
- assert.deepEqual(await buy({...nextBuy,discountConfirmed:undefined}),{state:'next-discount',price:4900,amount:1000});
+ assert.deepEqual(await buy({...nextBuy,discountConfirmed:undefined}),{state:'next-discount',price:7900,amount:1000});
  const attempts=await Promise.allSettled([buy(nextBuy),buy({...nextBuy,comparison:{...seohwaComparison,choice:0}})]);
  const [success]=attempts.filter(x=>x.status==='fulfilled');
  assert.equal(attempts.filter(x=>x.reason?.code==='REPORT_DISCOUNT_CHANGED').length,1);
  const {orderId,price,name}=success.value;
- assert.equal(price,4900);
+ assert.equal(price,7900);
  const event={var1:orderId,price,goodname:name,mul_no:'67890'};
- assert.equal((await f.notify(4,{...event,price:5900})).body,'INVALID_PRICE');
+ assert.equal((await f.notify(4,{...event,price:8900})).body,'INVALID_PRICE');
  for(let i=0;i<2;i++)assert.equal((await f.notify(4,event)).body,'SUCCESS');
- assert.equal(f.rows.get('stats/counters').revenue,4900);
+ assert.equal(f.rows.get('stats/counters').revenue,7900);
  assert.equal((await benefit.status(f.db,'member')).state,'used');
  assert.equal((await buy({operation:'checkout-status',orderId})).state,'paid');
  await assert.rejects(benefit.release(f.db,'member',{orderId},Date.now()));
@@ -785,9 +785,9 @@ test('only one discounted report, including concurrent orders, verified amount, 
 });
 test('unpaid JS checkout can be released only by holder, deposit held; new year hosted payment retains correct amount',async()=>{
  const f=returning(),run=require('../lib/account-report').run;
- const prepare=()=>run(annualOrder.CONFIG,f.db,'member',nextBuy);
+ const prepare=()=>run(annualOrder.CONFIG,f.db,'member',{...nextBuy,expectedPrice:9900});
  const first=await prepare();
- assert.equal(first.price,5900);
+ assert.equal(first.price,8900);
  await assert.rejects(benefit.release(f.db,'other',first,Date.now()));
  const saved=f.rows.get('paymentOrders/'+first.orderId);
  saved.lastPayState=10;
@@ -795,17 +795,17 @@ test('unpaid JS checkout can be released only by holder, deposit held; new year 
  saved.lastPayState=0;
  await benefit.release(f.db,'member',first,Date.now());
  assert.equal((await benefit.status(f.db,'member')).state,'available');
- const second=await run(annualOrder.CONFIG,f.db,'member',{...nextBuy,hostedCheckout:true});
+ const second=await run(annualOrder.CONFIG,f.db,'member',{...nextBuy,expectedPrice:9900,hostedCheckout:true});
  let sent;
  await require('../lib/annual-hosted-checkout')(f.db,'member',second,async(url,{body})=>{sent=body.get('price');return {ok:false}});
- assert.equal(sent,'5900');
- const event={var1:second.orderId,price:5900,goodname:second.name,mul_no:'54321'};
+ assert.equal(sent,'8900');
+ const event={var1:second.orderId,price:8900,goodname:second.name,mul_no:'54321'};
  assert.equal((await f.notify(4,event)).body,'SUCCESS');
  assert.equal(await annualOrder.entitled(f.db,'member'),true);
 });
 async function reservedAnnual(hostedCheckout=false){
  const f=returning(),now=Date.now();
- const prepare=(when=now)=>require('../lib/account-report').run(annualOrder.CONFIG,f.db,'member',{...nextBuy,hostedCheckout},when);
+ const prepare=(when=now)=>require('../lib/account-report').run(annualOrder.CONFIG,f.db,'member',{...nextBuy,expectedPrice:9900,hostedCheckout},when);
  const order=await prepare();
  const path='users/member/'+annualOrder.CONFIG.collection+'/'+order.id;
  const provider={var1:order.orderId,price:order.price,goodname:order.name,mul_no:'54321'};
@@ -928,6 +928,158 @@ async function switchFixture(config=annualOrder.CONFIG, comparison=annualOrder.c
    event:{var1:buy.orderId,goodname:buy.name,price:buy.price,mul_no:'12345',payurl:'https://payapp.kr/test'},
    use:(extra={})=>run({operation:'coupon-open',passId,switchToPass:true,...extra})};
 }
+async function discountCode(f,now=Date.now()){
+ const admin={uid:'admin',email:require('../lib/admin-access').ADMIN_EMAIL,email_verified:true,signInProvider:'google.com'};
+ const request={action:'issue',product:benefit.discountProduct,requestId:require('crypto').randomUUID()};
+ await assert.rejects(wallet.run(f.db,{uid:'member'},request),{code:'FORBIDDEN'});
+ const {code}=await wallet.run(f.db,admin,request,()=>now);
+ const redeem=uid=>wallet.run(f.db,{uid},{action:'redeem',code},()=>now);
+ const {pass}=await redeem('member');
+ assert.equal((await redeem('member')).alreadyRedeemed,true);
+ f.rows.set('users/other',{});
+ await assert.rejects(redeem('other'),{code:'COUPON_UNAVAILABLE'});
+ return {...pass,redeemAgain:()=>redeem('member')};
+}
+test('a registered discount is never a free pass and the first paid purchase still earns the separate thank-you offer',async()=>{
+ const f=fixture();
+ f.rows.set('siteSettings/checkout',{enabled:true});
+ const pass=await discountCode(f);
+ const list=()=>wallet.run(f.db,{uid:'member'},{action:'wallet',nextReport:true});
+ assert.deepEqual((await list()).passes,[]);
+ const buy=extra=>dateReport.run(f.db,'member',{...prepareDate,nextReport:true,...extra});
+ await assert.rejects(buy({operation:'coupon-open',passId:pass.couponId}),{code:'REPORT_COUPON_UNAVAILABLE'});
+ const quote=await buy({});
+ assert.deepEqual(quote,{state:'next-discount',amount:1000,price:4900,discountPassId:pass.couponId});
+ for(const discountPassId of ['fake',undefined])await assert.rejects(buy({discountConfirmed:1000,discountPassId}),{code:'REPORT_DISCOUNT_CHANGED'});
+ const confirm={discountConfirmed:1000,discountPassId:pass.couponId};
+ const order=await buy(confirm);
+ assert.equal(order.price,4900);
+ assert.equal((await list()).nextReport.state,'reserved');
+ const callback={var1:order.orderId,price:4900,goodname:order.name,mul_no:'1288888'};
+ assert.equal((await f.notify(4,{...callback,price:3900})).body,'INVALID_PRICE');
+ for(let n=0;n<2;n++)assert.equal((await f.notify(4,callback)).body,'SUCCESS');
+ assert.equal((await pass.redeemAgain()).pass.state,'used');
+ assert.deepEqual((await list()).nextReport,{state:'available',amount:1000});
+ assert.equal((await f.notify(9,callback)).body,'SUCCESS');
+ assert.equal((await pass.redeemAgain()).pass.state,'available');
+ assert.equal((await list()).nextReport.discountPassId,pass.couponId);
+ assert.equal((await list()).nextReport.automatic,'none');
+});
+test('code priority, expiry, reservation cancellation and next code survive simultaneous requests',async()=>{
+ const f=returning();
+ const first=await discountCode(f,Date.now()-60000),second=await discountCode(f);
+ const list=now=>wallet.run(f.db,{uid:'member'},{action:'wallet',nextReport:true},()=>now);
+ assert.equal((await list(first.expiresAtMs)).nextReport.discountPassId,second.couponId);
+ assert.deepEqual((await list(second.expiresAtMs)).nextReport,{state:'available',amount:1000});
+ const payload={...prepareDate,nextReport:true,discountConfirmed:1000,discountPassId:first.couponId};
+ const buy=()=>dateReport.run(f.db,'member',payload);
+ const [a,b]=await Promise.all([buy(),buy()]);
+ assert.equal(a.state,'checkout');assert.equal(b.state,'pending');
+ await wallet.run(f.db,{uid:'member'},{action:'release-next-report',orderId:a.orderId});
+ const replacement=await buy();
+ assert.notEqual(replacement.orderId,a.orderId);
+ assert.equal((await f.notify(4,{var1:replacement.orderId,price:4900,goodname:replacement.name,mul_no:'1288889'})).body,'SUCCESS');
+ const offer=(await list(Date.now())).nextReport;
+ assert.equal(offer.discountPassId,second.couponId);
+ assert.equal(offer.automatic,'available');
+ assert.equal(offer.codes.length,1);
+});
+test('a newly registered code may replace a same-price pending order only with confirmation and confirmed cancellation',async t=>{
+ for(const key of ['PAYAPP_CANCEL_LINKKEY','PAYAPP_CANCEL_REQUESTKEY']){
+  const previous=process.env[key];
+  t.after(()=>{if(previous===undefined)delete process.env[key];else process.env[key]=previous;});
+  process.env[key]='fixture';
+ }
+ let onCancel;
+ const cancel=t.mock.method(globalThis,'fetch',async(url,{body})=>{
+  assert.equal(body.get('cancelmode'),'ready');
+  assert.equal(body.get('mul_no'),'543210');
+  return {ok:true,text:async()=>onCancel()};
+ });
+ for(const mode of ['unissued','refused','success','race','old-price']){
+  const f=fixture();
+  f.rows.set('siteSettings/checkout',{enabled:true});
+  const prepare=extra=>dateReport.run(f.db,'member',{...prepareDate,nextReport:true,canReplaceUnpaid:true,allowResume:true,...extra});
+  const order=await prepare({});
+  const event={var1:order.orderId,price:5900,goodname:order.name,mul_no:'543210'};
+  if(mode!=='unissued')assert.equal((await f.notify(1,event)).body,'SUCCESS');
+  if(mode==='old-price')f.rows.get('paymentOrders/'+order.orderId).amount=3900;
+  const pass=await discountCode(f);
+  const calls=cancel.mock.callCount();
+  const change=await prepare({});
+  assert.equal(cancel.mock.callCount(),calls);
+  if(mode==='old-price'){
+    assert.notEqual(change.state,'next-discount');
+    continue;
+  }
+  assert.equal(change.replaceUnpaidId,order.orderId);
+  assert.equal(change.price,4900);
+  onCancel=async()=>{
+   if(mode==='race')assert.equal((await f.notify(4,event)).body,'SUCCESS');
+   return mode==='refused'?'state=0':'state=1';
+  };
+  const replace=()=>prepare({replaceUnpaidId:order.orderId,discountConfirmed:1000,discountPassId:pass.couponId});
+  if(mode==='refused'){
+   await assert.rejects(replace(),{code:'REPORT_PAYMENT_CANCEL_UNCONFIRMED'});
+   assert.equal((await benefit.status(f.db,'member')).state,'available');
+  }else{
+   const replacement=await replace();
+   if(mode==='race'){
+    assert.equal(replacement.state,'ready');
+    assert.equal((await benefit.status(f.db,'member')).state,'available');
+   }else{
+    assert.equal(replacement.price,4900);
+    assert.equal(f.rows.get('paymentOrders/'+order.orderId).status,'cancelled');
+    assert.equal((await benefit.status(f.db,'member')).state,'reserved');
+   }
+  }
+  assert.equal(cancel.mock.callCount(),calls+Number(mode!=='unissued'));
+ }
+});
+test('catalogue migration protects checkout, coupon reservations, callbacks and historical refunds',async()=>{
+ const cases=[[annualOrder.CONFIG,annualOrder.comparison,6900,9900],[dateReport.CONFIG,dateComparison,3900,5900],
+   [require('../lib/relationship-report').CONFIG,{first:0,second:4},4900,7900],[eunwol.CONFIG,eunwolInput,5900,6900],
+   ...[...seohwa.reports.entries()].map(([id,service])=>[service.CONFIG,seohwaComparison,5900,id==='dogyeom'?9900:8900])];
+ assert.equal(cases.length,8);
+ for(const [config,comparison,oldPrice,currentPrice] of cases){
+   const f=returning();
+   await seohwaTransfer.manage(f.db,'member',{operation:'grant',noticeVersion:seohwaTransfer.NOTICE_VERSION,expectedRevision:0});
+   const existingOrders=[...f.rows.keys()].filter(key=>key.startsWith('paymentOrders/'));
+   const prepare=expectedPrice=>require('../lib/account-report').run(config,f.db,'member',
+     {operation:'prepare',comparison,checkout:true,expectedPrice,nextReport:true});
+   for(const price of [undefined,oldPrice,currentPrice-1000])
+     await assert.rejects(prepare(price),{code:'REPORT_PRICE_CHANGED'});
+   assert.deepEqual(await prepare(currentPrice),{state:'next-discount',price:currentPrice-1000,amount:1000});
+   const code=await discountCode(f);
+   assert.equal((await prepare(currentPrice)).discountPassId,code.couponId);
+   assert.deepEqual([...f.rows.keys()].filter(key=>key.startsWith('paymentOrders/')),existingOrders);
+   const issued=await require('../lib/account-report').run(config,f.db,'member',
+     {operation:'prepare',comparison,checkout:true,expectedPrice:currentPrice,nextReport:true,discountPassId:code.couponId,discountConfirmed:1000});
+   assert.equal(issued.price,currentPrice-1000);
+   assert.equal(f.rows.get('paymentOrders/'+issued.orderId).discountPassId,code.couponId);
+   for(const discount of [0,1000]){
+     const saved=await switchFixture(config,comparison,discount?{nextReport:true,discountConfirmed:1000}:{});
+     assert.equal(saved.buy.price,currentPrice-discount);
+     const order=saved.order();
+     order.amount=oldPrice-discount;
+     if(discount){
+       assert.equal(benefit.accepts(config,order),false);
+       order.listPrice=oldPrice;
+     }
+     const event={...saved.event,price:order.amount};
+     assert.equal((await saved.notify(1,event)).body,'SUCCESS');
+     const previous=await saved.run({operation:'prepare',checkout:true,expectedPrice:currentPrice,allowResume:true});
+     assert.equal(previous.state,'resume');
+     assert.equal(previous.price,oldPrice-discount);
+     assert.equal((await saved.notify(4,saved.event)).body,'INVALID_PRICE');
+     assert.equal((await saved.notify(4,event)).body,'SUCCESS');
+     assert.equal((await saved.notify(4,event)).body,'SUCCESS');
+     assert.equal(saved.rows.get('stats/counters').revenue,oldPrice-discount);
+     assert.equal((await saved.notify(9,event)).body,'SUCCESS');
+     assert.equal(saved.rows.get('stats/counters').revenue,0);
+   }
+ }
+});
 function simulateCancellation(t,respond){
  for(const name of ['PAYAPP_CANCEL_LINKKEY','PAYAPP_CANCEL_REQUESTKEY']){
    const value=process.env[name];
@@ -1036,13 +1188,13 @@ test('a late hosted checkout response cannot restore a link or discount after a 
  assert.equal((await benefit.status(f.db,'member')).state,'reserved');
  const other=extra=>dateReport.run(f.db,'member',{...prepareDate,nextReport:true,allowHeldPrice:true,...extra});
  const quote=await other();
- assert.deepEqual(quote,{state:'discount-held',heldOrderId:f.buy.orderId,price:3900});
+ assert.deepEqual(quote,{state:'discount-held',heldOrderId:f.buy.orderId,price:5900});
  const consent={heldOrderId:quote.heldOrderId,confirmedPrice:quote.price};
  await assert.rejects(other({...consent,confirmedPrice:2900}),{code:'REPORT_DISCOUNT_CHANGED'});
  await assert.rejects(other({...consent,heldOrderId:'other'}),{code:'REPORT_DISCOUNT_CHANGED'});
  const bought=await other(consent);
  assert.equal(bought.state,'checkout');
- assert.equal(bought.price,3900);
+ assert.equal(bought.price,5900);
  assert.equal((await benefit.status(f.db,'member')).orderId,f.buy.orderId);
  assert.equal((await f.notify(8,f.event)).body,'SUCCESS');
  assert.equal((await benefit.status(f.db,'member')).state,'available');
