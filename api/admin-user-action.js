@@ -1,3 +1,4 @@
+const safeLogCode = require('../lib/safe-log-code');
 const admin = require('firebase-admin');
 const handleSecurityAction = require('./admin-member-security');
 
@@ -112,10 +113,7 @@ async function writeAudit(
       });
 
   } catch (err) {
-    console.error(
-      '[admin-user-action] audit log error',
-      err
-    );
+    console.error('[admin-user-action] audit log error', safeLogCode(err));
   }
 }
 
@@ -164,10 +162,7 @@ module.exports = async (req, res) => {
 
 
   if (initError || !db) {
-    console.error(
-      '[admin-user-action] Firebase init error',
-      initError
-    );
+    console.error('[admin-user-action] Firebase init error', safeLogCode(initError));
 
     return res.status(500).json({
       error: 'INIT_ERROR',
@@ -567,10 +562,7 @@ module.exports = async (req, res) => {
 
   } catch (err) {
 
-    console.error(
-      '[admin-user-action] error',
-      err
-    );
+    console.error('[admin-user-action] error', safeLogCode(err));
 
 
     if (

@@ -1,6 +1,7 @@
 // AI 사주 상담 — 서버 설정의 GPT 우선 경로와 Claude 장애 복구를 사용합니다.
 // 무료 3턴 / 프리미엄 일일 상한은 서버에서 강제합니다.
  
+const safeLogCode = require('../lib/safe-log-code');
 const admin = require('firebase-admin');
 const newyearAccess = require('../lib/newyear-access');
 const {assertMemberAllowed} = require('../lib/member-access');
@@ -453,7 +454,7 @@ async function rollbackUsageReservation(uid, reservation) {
     }
   } catch (rollbackError) {
     // 답변 생성 실패보다 rollback 실패가 사용자 응답을 가리지 않도록 로그만 남깁니다.
-    console.error('[ai-chat] 사용량 rollback 실패:', rollbackError);
+    console.error('[ai-chat] 사용량 rollback 실패:', safeLogCode(rollbackError));
   }
 }
 
@@ -479,7 +480,7 @@ async function authenticateRequest(req) {
         }
         return null;
       } catch (err) {
-        console.warn('[ai-chat] Firebase ID 토큰 검증 실패:', err && err.message);
+        console.warn('[ai-chat] Firebase ID 토큰 검증 실패:', safeLogCode(err));
         return null;
       }
     }
@@ -501,7 +502,7 @@ async function authenticateRequest(req) {
         }
       }
     } catch (err) {
-      console.warn('[ai-chat] Kakao 토큰 검증 실패:', err && err.message);
+      console.warn('[ai-chat] Kakao 토큰 검증 실패:', safeLogCode(err));
     }
   }
 
@@ -528,11 +529,11 @@ module.exports = async (req, res) => {
   // ==========================================================
  
   if (initError) {
-    console.error('[ai-chat] Firebase 초기화 실패:', initError);
+    console.error('[ai-chat] Firebase 초기화 실패:', safeLogCode(initError));
  
     return res.status(500).json({
       error: 'INIT_ERROR',
-      message: initError.message
+      message: '상담 서비스를 준비하지 못했어요. 잠시 후 다시 시도해 주세요.'
     });
   }
  
@@ -631,7 +632,7 @@ module.exports = async (req, res) => {
     const isAdminUser = identity.email_verified === true && isAdminEmail(verifiedEmail);
 
     if (claimedUid && String(claimedUid) !== uid) {
-      console.warn('[ai-chat] client uid mismatch ignored:', String(claimedUid), '=>', uid);
+      console.warn('[ai-chat] client uid mismatch ignored');
     }
  
     // 질문 길이 제한
@@ -931,7 +932,7 @@ module.exports = async (req, res) => {
           console.warn('[ai-chat] 잘린 답변 이어쓰기 실패:', continuationRes.status);
         }
       } catch (continuationError) {
-        console.warn('[ai-chat] 잘린 답변 이어쓰기 예외:', continuationError && continuationError.message);
+        console.warn('[ai-chat] 잘린 답변 이어쓰기 예외:', safeLogCode(continuationError));
       } finally {
         clearTimeout(continuationTimeoutId);
       }
@@ -1010,10 +1011,7 @@ module.exports = async (req, res) => {
  
   } catch (error) {
  
-    console.error(
-      '[ai-chat] 예외 발생:',
-      error
-    );
+    console.error('[ai-chat] 예외 발생:', safeLogCode(error));
  
     return res.status(500).json({
       error: 'SERVER_ERROR'

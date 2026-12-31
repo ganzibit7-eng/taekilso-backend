@@ -7,6 +7,10 @@ const ROUTES=Object.freeze([
  'payapp-feedback','premium-status','premium-usage','relationship-report','eunwol-report','seohwa-report','featured-report','report-coupons','report-read-counts'
 ]);
 const MAX_BODY_BYTES=4_500_000;
+// Only transport errors defined here can return a parser message to the caller.
+class BodyError extends Error {
+ constructor(status){super(status===413?'BODY_TOO_LARGE':'INVALID_JSON');this.status=status;}
+}
 function fields(params){
  const result=Object.create(null);
  for(const key of new Set(params.keys())){const values=params.getAll(key);result[key]=values.length===1?values[0]:values;}
@@ -14,11 +18,11 @@ function fields(params){
 }
 async function parseBody(request,maxBytes){
  const chunks=[];let size=0;
- for await(const chunk of request){size+=chunk.length;if(size>maxBytes)throw Object.assign(new Error('BODY_TOO_LARGE'),{status:413});chunks.push(chunk);}
+ for await(const chunk of request){size+=chunk.length;if(size>maxBytes)throw new BodyError(413);chunks.push(chunk);}
  if(!size)return {};
  const raw=Buffer.concat(chunks).toString('utf8'),type=String(request.headers['content-type']||'').split(';')[0].trim().toLowerCase();
  if(type==='application/json'){
-  try{return JSON.parse(raw);}catch(_){throw Object.assign(new Error('INVALID_JSON'),{status:400});}
+  try{return JSON.parse(raw);}catch(_){throw new BodyError(400);}
  }
  if(type==='application/x-www-form-urlencoded')return fields(new URLSearchParams(raw));
  return raw;
@@ -57,7 +61,8 @@ function createServer({loadHandler=loadProductionHandler,maxBodyBytes=MAX_BODY_B
   }catch(error){
    if(response.writableEnded)return;
    if(response.headersSent){response.destroy();return;}
-   if(error.status===400||error.status===413)return response.status(error.status).json({error:error.message});
+   if(error instanceof BodyError)return response.status(error.status).json({error:error.message});
+   if(error?.status===400||error?.status===413)return response.status(error.status).json({error:error.status===413?'BODY_TOO_LARGE':'BAD_REQUEST'});
    // Never log the request body, authorization header, profile, or provider key.
    console.error('[http-transport] request handler failed');
    response.status(500).json({error:'INTERNAL_ERROR'});

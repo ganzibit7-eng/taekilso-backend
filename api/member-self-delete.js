@@ -1,3 +1,4 @@
+const safeLogCode = require('../lib/safe-log-code');
 const admin = require('firebase-admin');
 const {withdraw} = require('../lib/member-restrictions');
 const {deleteUserData, assertFreshSession} = require('./_ban');
@@ -22,7 +23,7 @@ module.exports = async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   if (req.method === 'OPTIONS') return res.status(204).end();
   if (req.method !== 'POST') return res.status(405).json({ error: 'METHOD_NOT_ALLOWED' });
-  if (initError || !db) return res.status(500).json({ error: 'INIT_ERROR', message: initError ? initError.message : 'Firebase init failed' });
+  if (initError || !db) return res.status(500).json({ error: 'INIT_ERROR', message: '회원 서비스에 연결하지 못했어요. 잠시 후 다시 시도해 주세요.' });
 
   try {
     const header = String(req.headers.authorization || '').trim();
@@ -45,7 +46,7 @@ module.exports = async (req, res) => {
     });
   } catch (error) {
     if (error.status) return res.status(error.status).json({error:error.code, message:error.message});
-    console.error('[member-self-delete] error:', error.code || 'INTERNAL');
+    console.error('[member-self-delete] error:', safeLogCode(error));
     if (error && String(error.code || '').startsWith('auth/')) {
       return res.status(401).json({ error: 'UNAUTHORIZED', message: '회원 인증을 확인하지 못했습니다.' });
     }

@@ -1,4 +1,5 @@
 'use strict';
+const safeLogCode = require('../lib/safe-log-code');
 
 const admin = require('firebase-admin');
 const crypto = require('node:crypto');
@@ -85,7 +86,7 @@ function makeHandler(sdk, purge = deleteUserData) {
       if (String(error.code || '').startsWith('auth/') && ['auth/id-token-expired','auth/id-token-revoked','auth/argument-error','auth/user-disabled','auth/user-not-found','auth/invalid-id-token'].includes(error.code)) {
         return res.status(401).json({error:'UNAUTHORIZED', message:'관리자 로그인 상태를 다시 확인해 주세요.'});
       }
-      console.error('[admin-member-security] operation failed', error.code || 'INTERNAL');
+      console.error('[admin-member-security] operation failed', safeLogCode(error));
       return res.status(500).json({error:'SERVER_ERROR', message:'처리를 마치지 못했어요. 제한 목록을 새로고침해 처리 상태를 확인해 주세요.'});
     }
   };

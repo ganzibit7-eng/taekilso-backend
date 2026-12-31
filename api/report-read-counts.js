@@ -1,4 +1,5 @@
 'use strict';
+const safeLogCode = require('../lib/safe-log-code');
 const admin=require('firebase-admin');
 const {AggregateField}=require('firebase-admin/firestore');
 const {FIRST_PAGE_TOPICS,REPORT_TOPICS}=require('../lib/visitor-events');
@@ -59,7 +60,7 @@ module.exports=async (req,res)=>{
     const [doc,annual]=await Promise.all([
       db.collection('stats').doc('reportFirstPages').get(),
       annualPreviewCount(db).catch(error=>{
-        console.warn('ANNUAL_PREVIEW_COUNT_UNAVAILABLE',error.code||error.name);
+        console.warn('ANNUAL_PREVIEW_COUNT_UNAVAILABLE',safeLogCode(error));
         return null;
       })
     ]);

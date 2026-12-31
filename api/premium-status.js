@@ -1,4 +1,5 @@
 'use strict';
+const safeLogCode = require('../lib/safe-log-code');
 const admin=require('firebase-admin');
 const {authenticate}=require('../lib/member-access');
 const {isPaidOrder,paidAt,ms,grantPatch,premiumLots,premiumQuestionUsage}=require('../lib/payment-entitlements');
@@ -33,5 +34,5 @@ module.exports=async(req,res)=>{
    return {ok:true,active:true,premiumUntil:restoredUntil,recovered:true,source:'verified_paid_orders',paidPremiumOrders:eligible.length,...quota};
   });
   return res.status(200).json(result);
- }catch(e){console.error('[premium-status]',e.code||e.message);return res.status(e.status||500).json({error:e.code||'SERVER_ERROR',message:e.status?e.message:'프리미엄 상태 확인 중 오류가 발생했습니다.'});}
+ }catch(e){console.error('[premium-status]', safeLogCode(e));return res.status(e.status||500).json({error:e.code||'SERVER_ERROR',message:e.status?e.message:'프리미엄 상태 확인 중 오류가 발생했습니다.'});}
 };

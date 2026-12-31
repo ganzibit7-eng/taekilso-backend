@@ -21,6 +21,14 @@ test('malformed JSON and excessive bodies are rejected before any business handl
  assert.equal((await fetch(base+'/api/ai-chat',{method:'POST',headers:{'content-type':'application/json'},body:'{broken'})).status,400);
  assert.equal((await fetch(base+'/api/ai-chat',{method:'POST',body:'x'.repeat(100)})).status,413);
 },{maxBodyBytes:20,loadHandler:()=>{throw Error('must not dispatch');}}));
+test('unexpected handler failures preserve client status without returning private error text',()=>withServer(async base=>{
+ for (const status of [400,413]) {
+  const response=await fetch(base+'/api/ai-chat?status='+status);
+  assert.equal(response.status,status);
+  assert.equal(response.headers.get('cache-control'),'no-store');
+  assert.deepEqual(await response.json(),{error:status===413?'BODY_TOO_LARGE':'BAD_REQUEST'});
+ }
+},{loadHandler:()=>req=>{throw Object.assign(new Error('synthetic private detail'),{status:Number(req.query.status)});}}));
 test('caller-controlled Vercel IP header cannot replace the final managed ingress address',()=>withServer(async base=>{
  const r=await fetch(base+'/api/admin-report',{headers:{'x-vercel-forwarded-for':'1.1.1.1','x-forwarded-for':'9.9.9.9, 192.0.2.10'}});
  assert.deepEqual(await r.json(),{forwarded:'192.0.2.10'});
