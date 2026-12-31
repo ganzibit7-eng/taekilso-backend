@@ -1,3 +1,4 @@
+const safeLogCode = require('../lib/safe-log-code');
 const admin = require('firebase-admin');
 const {assertMemberAllowed}=require('../lib/member-access');
 
@@ -127,10 +128,7 @@ module.exports = async (req, res) => {
   ========================= */
 
   if (initError || !db) {
-    console.error(
-      '[member-last-seen] init error',
-      initError
-    );
+    console.error('[member-last-seen] init error', safeLogCode(initError));
 
     return res.status(500).json({
       error: 'INIT_ERROR',
@@ -248,10 +246,7 @@ module.exports = async (req, res) => {
 
   } catch (err) {
 
-    console.error(
-      '[member-last-seen] error',
-      err
-    );
+    console.error('[member-last-seen] error', safeLogCode(err));
 
     return res.status(err.status || 401).json({
       error: err.code || 'UNAUTHORIZED',

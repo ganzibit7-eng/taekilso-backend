@@ -1,4 +1,5 @@
 'use strict';
+const safeLogCode = require('../lib/safe-log-code');
 const admin=require('firebase-admin'),crypto=require('node:crypto');
 const {URL}=require('node:url');
 const entitlement=require('../lib/payment-entitlements');
@@ -141,6 +142,6 @@ module.exports=async(req,res)=>{
    console.warn('[payapp-feedback] rejected:',e.message);
    return res.status(200).send(e.message);
   }
-  console.error('[payapp-feedback] transaction failed:',e.code||e.message);return res.status(500).send('ERROR');
+  console.error('[payapp-feedback] transaction failed:', safeLogCode(e));return res.status(500).send('ERROR');
  }
 };

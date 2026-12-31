@@ -1,3 +1,17 @@
 node_modules/
 .env*
 .vercel/
+.envrc
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.log
+*.bak
+.npmrc
+*service-account*.json
+*serviceAccount*.json
+*firebase-adminsdk*.json
+credentials*.json
+secrets*.json

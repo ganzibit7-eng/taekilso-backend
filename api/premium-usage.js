@@ -1,3 +1,4 @@
+const safeLogCode = require('../lib/safe-log-code');
 const admin = require('firebase-admin');
 const {authenticate}=require('../lib/member-access');
 
@@ -76,7 +77,7 @@ module.exports = async (req, res) => {
 
     return res.status(200).json({ ok: true });
   } catch (err) {
-    console.error('[premium-usage] error:', err);
+    console.error('[premium-usage] error:', safeLogCode(err));
     return res.status(err.status||500).json({ error: err.code||'SERVER_ERROR' });
   }
 };

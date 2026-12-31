@@ -1,0 +1,24 @@
+# Source upload for gcloud builds submit. Keep in sync with Dockerfile.
+/*
+!/.dockerignore
+!/Dockerfile
+!/package.json
+!/package-lock.json
+!/runtime-auth.cjs
+!/server.cjs
+!/api/
+/api/*
+!/api/*.js
+!/lib/
+/lib/*
+!/lib/*.js
+/api/.*
+/lib/.*
+**/credentials*.js
+**/secrets*.js
+**/service-account*.js
+**/serviceAccount*.js
+**/private-key*.js
+**/*.backup.js
+**/*.bak.js
+**/*.local.js

@@ -1,6 +1,7 @@
 // 카카오 access_token을 Firebase Custom Token으로 교환합니다.
 // 카카오 서버가 확인한 실제 사용자 ID만 Firebase UID로 사용합니다.
 
+const safeLogCode = require('../lib/safe-log-code');
 const admin = require('firebase-admin');
 const {assertMemberAllowed}=require('../lib/member-access');
 
@@ -73,7 +74,7 @@ module.exports = async (req, res) => {
   }
 
   if (initError) {
-    console.error('[kakao-custom-token] Firebase 초기화 실패:', initError);
+    console.error('[kakao-custom-token] Firebase 초기화 실패:', safeLogCode(initError));
     return res.status(500).json({
       error: 'INIT_ERROR'
     });
@@ -179,7 +180,7 @@ module.exports = async (req, res) => {
       });
     }
 
-    console.error('[kakao-custom-token] error:', err);
+    console.error('[kakao-custom-token] error:', safeLogCode(err));
 
     return res.status(500).json({
       error: 'SERVER_ERROR'

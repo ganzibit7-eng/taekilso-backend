@@ -1,3 +1,4 @@
+const safeLogCode = require('../lib/safe-log-code');
 const admin = require('firebase-admin');
 const {buildIdentifiers, findPermanentBan, findRejoinCooldown, assertFreshSession} = require('./_ban');
 
@@ -94,7 +95,7 @@ module.exports = async (req, res) => {
     return res.status(200).json({ ok:true, allowed:true, uid:decoded.uid });
   } catch (e) {
     if (e.status === 401) return res.status(401).json({error:e.code, message:e.message});
-    console.error('[member-access-status]', e);
+    console.error('[member-access-status]', safeLogCode(e));
     if (String(e && e.code || '').startsWith('auth/')) {
       return res.status(401).json({ error:'UNAUTHORIZED', message:'로그인 인증을 확인하지 못했습니다.' });
     }
