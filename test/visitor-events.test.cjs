@@ -96,7 +96,8 @@ test('activity totals are independent, idempotent and assigned to the action day
 });
 test('annual preview counts only named actions without birth, month or checkout data',async()=>{
  const f=fixture();
- for(const field of ['annualDaily','annualTrialRead','annualCompare','annualPages','annualPrice','annualResume','annualCompanion']){
+ for(const field of ['annualDaily','annualTrialRead','annualCompare','annualPages','annualPrice','annualResume','annualCompanion',
+   'annualTrialEnd','annualPayReturn','annualOrderError','annualConsentExit','annualOfferResume','annualExcerpt']){
    const action={kind:'activity',field,eventId:'b'.repeat(32)};
    assert.equal((await call(f,{...action,month:8})).code,400);
    assert.equal((await call(f,action)).body.recorded,true);
@@ -104,6 +105,21 @@ test('annual preview counts only named actions without birth, month or checkout 
    assert.equal(f.rows.get('dailyFunnel/2026-11-11')[field],1);
  }
  assert.equal((await call(f,{kind:'activity',field:'annualPaid',eventId:'c'.repeat(32)})).code,400);
+});
+test('Eunwol counts only anonymous stage events without modifying the ledger or public report counters',async()=>{
+ const f=fixture();
+ const eventId='c'.repeat(32);
+ for(const stage of ['visitReport','preview','buy','checkout','openError','read']){
+   const field=stage+'_eunwol';
+   const action={kind:'activity',field,eventId};
+   for(const extra of [{orderId:'example'},{price:6900},{uid:'example'},{question:'test'}])
+     assert.equal((await call(f,{...action,...extra})).code,400);
+   assert.equal((await call(f,action)).body.recorded,true);
+   assert.equal((await call(f,action)).body.reason,'DUPLICATE');
+   assert.equal(f.rows.get('dailyFunnel/2026-11-11')[field],1);
+ }
+ assert.equal((await call(f,{kind:'activity',field:'paid_eunwol',eventId})).code,400);
+ assert.equal([...f.rows.keys()].some(key=>/^(stats|orders|users|payments)\//.test(key)),false);
 });
 test('new signup counts without a preview or start and uses the account creation date',async()=>{
  const created=Date.parse('2026-11-11T14:59:00Z');
