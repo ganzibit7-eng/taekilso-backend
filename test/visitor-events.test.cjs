@@ -94,6 +94,29 @@ test('activity totals are independent, idempotent and assigned to the action day
    assert.equal((await call(f,invalid)).code,400);
  }
 });
+test('report journeys are anonymous retry-safe counters, with no customer, payment or public mutations',async()=>{
+ const f=fixture(),dates=['date','moving','opening'],ai=['seohwa','dogyeom','mujin','ijun','eunwol'];
+ const keys=[...f.rows.keys()];
+ for(const id of [...ai,...dates,'relationship']){
+   const stages=['end','pages','price','excerpt','login','resume','error','next'];
+   if(ai.includes(id))stages.push('consent');
+   if(dates.includes(id))stages.push('visit','preview','buy','read','checkout','openError');
+   for(const stage of stages){
+     const field='journey_'+stage+'_'+id;
+     const action={kind:'activity',field,eventId:'b'.repeat(32)};
+     assert.equal((await call(f,action)).body.recorded,true,field);
+     assert.equal((await call(f,action)).body.reason,'DUPLICATE');
+     assert.equal(f.rows.get('dailyFunnel/2026-11-11')[field],1);
+   }
+ }
+ for(const field of ['journey_paid_date','journey_end_unknown','journey_consent_relationship','journey_checkout_mujin','journey_price_newyear']){
+   assert.equal((await call(f,{kind:'activity',field,eventId:'a'.repeat(32)})).code,400);
+ }
+ for(const extra of ['birth','topic','orderId','price','name']){
+   assert.equal((await call(f,{kind:'activity',field:'journey_end_opening',eventId:'a'.repeat(32),[extra]:'private'})).code,400);
+ }
+ assert.deepEqual([...f.rows.keys()].filter(key=>!keys.includes(key)&&/^(orders|stats|members|payments)\//.test(key)),[]);
+});
 test('annual preview counts only named actions without birth, month or checkout data',async()=>{
  const f=fixture();
  for(const field of ['annualDaily','annualTrialRead','annualCompare','annualPages','annualPrice','annualResume','annualCompanion',
