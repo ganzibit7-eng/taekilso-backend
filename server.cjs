@@ -1,6 +1,7 @@
 'use strict';
 // HTTP transport only. Authentication, entitlements, generation and payment handlers stay unchanged.
 const http=require('node:http'),net=require('node:net');
+const watchAdminOperation=require('./lib/admin-operation-log');
 const ROUTES=Object.freeze([
  'admin-member-security','admin-report','admin-user-action','ai-chat','date-report',
  'kakao-custom-token','member-access-status','member-last-seen','member-self-delete',
@@ -44,7 +45,7 @@ function loadProductionHandler(name){
  require('./runtime-auth.cjs').initializeRuntimeAuth();
  return require('./api/'+name+'.js');
 }
-function createServer({loadHandler=loadProductionHandler,maxBodyBytes=MAX_BODY_BYTES}={}){
+function createServer({loadHandler=loadProductionHandler,maxBodyBytes=MAX_BODY_BYTES,writeAdminLog}={}){
  const allowed=new Set(ROUTES);
  const server=http.createServer(async(request,rawResponse)=>{
   const response=decorate(rawResponse);response.setHeader('Cache-Control','no-store');response.setHeader('X-Content-Type-Options','nosniff');
@@ -54,8 +55,10 @@ function createServer({loadHandler=loadProductionHandler,maxBodyBytes=MAX_BODY_B
    if(url.pathname==='/health-check'&&['GET','HEAD'].includes(request.method))return response.status(200).json({status:'ok'});
    const name=url.pathname.match(/^\/api\/([a-z][a-z-]*)$/)?.[1];
    if(!allowed.has(name))return response.status(404).json({error:'NOT_FOUND'});
+   const setAdminAction=watchAdminOperation(name,request.method,response,writeAdminLog);
    sanitizeProxyHeaders(request);request.query=fields(url.searchParams);
    request.body=await parseBody(request,maxBodyBytes);
+   setAdminAction?.(request.body?.action);
    await loadHandler(name)(request,response);
    if(!response.writableEnded)response.end();
   }catch(error){
